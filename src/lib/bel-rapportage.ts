@@ -13,9 +13,10 @@ import { round2, safeDiv } from "@/lib/management-dashboard/periods";
 import { normalizeRol } from "@/lib/rollen";
 import {
   attributedBellerIdForLead,
-  eersteNieuweHuisbezoekIdPerLead,
+  eersteNieuwAnyStatusIdPerLead,
   huisbezoekLeadIdsOpDag,
   inAmsterdamDayRange,
+  isBrutoNieuwHuisbezoekBooking,
   isHuisbezoekAfspraak,
   isHuisbezoekSoort,
   type BelConversieAfspraak,
@@ -30,16 +31,19 @@ import {
 
 export type BelMetrics = {
   gebeld: number;
+  /**
+   * Bruto ingepland: eerste `nieuw`-bookings (incl. later geannuleerd).
+   * Basis voor alle bel-rapportage conversies (gebeld→ingepland, bereikt→…).
+   */
   ingepland: number;
   geenInteresse: number;
   geenContact: number;
   /** Geannuleerde 1e huisbezoeken die in de periode zijn ingezet */
   geannuleerd: number;
-  /** PRIO omplannen — niet in ingepland/uitval */
+  /** PRIO omplannen — in bruto-ingepland, niet in uitval */
   omgepland: number;
   /**
-   * Uitval % = geannuleerd ÷ (ingepland + geannuleerd).
-   * Hoeveel van de geplaatste huisbezoeken later uitvielen.
+   * Uitval % = geannuleerd ÷ ingepland (bruto).
    */
   annuleringsPct: number | null;
   /** Non-nieuw L→A % (zelfde definitie als bel-conversie UI) */
@@ -250,7 +254,8 @@ function addAcc(a: Acc, b: Acc): Acc {
 function finalizeMetrics(a: Acc): BelMetrics {
   const l2a = safeDiv(a.nonNieuwIngepland, a.nonNieuwGebeld);
   const bruto = safeDiv(a.ingepland, a.gebeld);
-  const uitval = safeDiv(a.geannuleerd, a.ingepland + a.geannuleerd);
+  // ingepland is bruto (incl. later geannuleerd) → uitval = geannuleerd ÷ ingepland
+  const uitval = safeDiv(a.geannuleerd, a.ingepland);
   return {
     gebeld: a.gebeld,
     ingepland: a.ingepland,
@@ -331,17 +336,19 @@ export function buildBelMetricsForRange(opts: {
   const orphanFallback = soloBellerId || null;
   const filterBeller = opts.bellerId?.trim() || null;
 
-  const eersteIds = eersteNieuweHuisbezoekIdPerLead(historie);
+  const eersteIds = eersteNieuwAnyStatusIdPerLead(historie);
   const ingeplandIds = huisbezoekLeadIdsOpDag(
     opts.afspraken,
     start,
     end,
-    historie
+    historie,
+    null,
+    { includeGeannuleerd: true }
   );
 
   const ingeplandDoorByLead = new Map<string, string>();
   for (const a of opts.afspraken) {
-    if (!isHuisbezoekAfspraak(a)) continue;
+    if (!isBrutoNieuwHuisbezoekBooking(a)) continue;
     if (eersteIds.get(a.lead_id) !== a.id) continue;
     const door = (a.ingepland_door_id || "").trim();
     if (!door || !a.created_at) continue;
@@ -548,17 +555,19 @@ export function buildBelRapportage(opts: {
   for (const w of weeks) {
     const { start } = amsDayBounds(w.startYmd);
     const { end } = amsDayBounds(w.endYmd);
-    const eersteIds = eersteNieuweHuisbezoekIdPerLead(historie);
+    const eersteIds = eersteNieuwAnyStatusIdPerLead(historie);
     const ingeplandIds = huisbezoekLeadIdsOpDag(
       opts.afspraken,
       start,
       end,
-      historie
+      historie,
+      null,
+      { includeGeannuleerd: true }
     );
 
     const ingeplandDoorByLead = new Map<string, string>();
     for (const a of opts.afspraken) {
-      if (!isHuisbezoekAfspraak(a)) continue;
+      if (!isBrutoNieuwHuisbezoekBooking(a)) continue;
       if (eersteIds.get(a.lead_id) !== a.id) continue;
       const door = (a.ingepland_door_id || "").trim();
       if (!door || !a.created_at) continue;

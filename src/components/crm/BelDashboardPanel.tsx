@@ -164,7 +164,7 @@ function MetricsCells({
         }`}
         title={
           m.geannuleerd > 0
-            ? `${m.geannuleerd} geannuleerd van ${m.ingepland + m.geannuleerd} geplaatst`
+            ? `${m.geannuleerd} geannuleerd van ${m.ingepland} bruto ingepland`
             : undefined
         }
       >

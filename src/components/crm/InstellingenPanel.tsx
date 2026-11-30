@@ -46,6 +46,14 @@ import {
   EDERGY_PER_AANVRAAG_EXCL,
   edergyBedragenVanInc,
 } from "@/lib/edergy-tarief";
+import {
+  DEFAULT_VOORKEUR_STRAAL_MIN,
+  VOORKEUR_STRAAL_KEUZES,
+  clampVoorkeurStraalMin,
+  homeProvincieFromStartAdres,
+  normalizeExtraProvincies,
+} from "@/lib/adviseur-voorkeursgebied";
+import { NL_PROVINCIES } from "@/lib/postcode-provincie";
 
 type ListFilter = "medewerkers" | "partners" | "warmtefonds";
 
@@ -362,6 +370,12 @@ export function InstellingenPanel({
       actief: a.actief !== false,
       geblokkeerd: a.geblokkeerd === true,
       bel_planning: a.bel_planning !== false,
+      voorkeur_straal_min: clampVoorkeurStraalMin(
+        a.voorkeur_straal_min ?? DEFAULT_VOORKEUR_STRAAL_MIN
+      ),
+      voorkeur_extra_provincies: normalizeExtraProvincies(
+        a.voorkeur_extra_provincies
+      ),
       bedrijfsnaam: a.bedrijfsnaam ?? "",
       kvk_nummer: a.kvk_nummer ?? "",
       btw_nummer: a.btw_nummer ?? "",
@@ -668,6 +682,12 @@ export function InstellingenPanel({
         actief: draft.actief !== false,
         geblokkeerd: draft.geblokkeerd === true,
         bel_planning: draft.bel_planning !== false,
+        voorkeur_straal_min: clampVoorkeurStraalMin(
+          draft.voorkeur_straal_min ?? DEFAULT_VOORKEUR_STRAAL_MIN
+        ),
+        voorkeur_extra_provincies: normalizeExtraProvincies(
+          draft.voorkeur_extra_provincies
+        ),
       };
       if (isSalesRol(draft.rol)) {
         const pct = Number(draft.commissie_pct) || 0;
@@ -1518,6 +1538,99 @@ export function InstellingenPanel({
                   </span>
                 </label>
               </div>
+              {isSalesRol(draft.rol) ? (
+                <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-line bg-wash/40 px-3 py-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                    Voorkeursgebied (bel / onderbezetting)
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Standaard ≈ 1 uur rijden rond startadres
+                    {homeProvincieFromStartAdres(draft.start_adres)
+                      ? ` (${homeProvincieFromStartAdres(draft.start_adres)})`
+                      : ""}
+                    . Extra provincies kun je hieronder toevoegen.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] font-medium text-ink">
+                      Max. straal
+                    </span>
+                    {VOORKEUR_STRAAL_KEUZES.map((m) => {
+                      const active =
+                        clampVoorkeurStraalMin(draft.voorkeur_straal_min) === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() =>
+                            setDraft((d) =>
+                              d ? { ...d, voorkeur_straal_min: m } : d
+                            )
+                          }
+                          className={
+                            active
+                              ? "h-8 border border-green bg-green-soft px-2.5 text-[12px] font-semibold text-green-dark"
+                              : "h-8 border border-line bg-white px-2.5 text-[12px] font-medium text-ink hover:bg-wash"
+                          }
+                        >
+                          {m} min
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-3">
+                    <p className="text-[12px] font-medium text-ink">
+                      Extra provincies
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {NL_PROVINCIES.map((p) => {
+                        const extras = normalizeExtraProvincies(
+                          draft.voorkeur_extra_provincies
+                        );
+                        const on = extras.includes(p);
+                        const home = homeProvincieFromStartAdres(
+                          draft.start_adres
+                        );
+                        const isHome = home === p;
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            disabled={isHome}
+                            title={
+                              isHome
+                                ? "Home-provincie via startadres (altijd mee)"
+                                : undefined
+                            }
+                            onClick={() =>
+                              setDraft((d) => {
+                                if (!d) return d;
+                                const cur = normalizeExtraProvincies(
+                                  d.voorkeur_extra_provincies
+                                );
+                                const next = on
+                                  ? cur.filter((x) => x !== p)
+                                  : [...cur, p];
+                                return {
+                                  ...d,
+                                  voorkeur_extra_provincies: next,
+                                };
+                              })
+                            }
+                            className={
+                              isHome || on
+                                ? "rounded-full border border-green/40 bg-green-soft px-2.5 py-1 text-[11px] font-semibold text-green-dark disabled:opacity-70"
+                                : "rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-wash"
+                            }
+                          >
+                            {p}
+                            {isHome ? " · home" : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
               <details className="sm:col-span-2 lg:col-span-3">
                 <summary className="cursor-pointer text-[12px] font-semibold text-muted hover:text-ink">
                   Unite-webhook (technisch)

@@ -800,8 +800,9 @@ function BelTrendSection({
             />
           </div>
           <p className="text-xs text-muted">
-            Bereikt = negatief of ingepland · niet bereikt = gebeld − bereikt ·
-            uitval vóór bezoek alleen op afspraken met start_at ≤ nu
+            Ingepland = bruto (incl. geannuleerd) · bereikt = negatief of
+            ingepland · niet bereikt = gebeld − bereikt · uitval vóór bezoek
+            alleen op afspraken met start_at ≤ nu
             {dualAxis ? " · aantallen links, % rechts" : ""}
           </p>
         </CardContent>
@@ -1050,8 +1051,9 @@ export function BelRapportageSection() {
           Bel rapportage
         </h2>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Per periode de verdeling van uitkomsten. Ingepland en negatief als
-          aandeel van bereikte leads; geen contact van belpogingen.
+          Per periode de verdeling van uitkomsten. Ingepland is bruto (incl.
+          later geannuleerd) en geldt ook voor conversies. Ingepland en
+          negatief als aandeel van bereikte leads; geen contact van belpogingen.
         </p>
       </div>
 

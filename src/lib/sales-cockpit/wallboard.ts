@@ -1,7 +1,7 @@
 import { BEL_CLAIM_TTL_MS } from "@/lib/bel-claim";
 import {
-  eersteNieuweHuisbezoekIdPerLead,
-  isHuisbezoekAfspraak,
+  eersteNieuwAnyStatusIdPerLead,
+  isBrutoNieuwHuisbezoekBooking,
   type BelConversieAfspraak,
 } from "@/lib/bel-conversie";
 import { normalizeRol } from "@/lib/rollen";
@@ -143,6 +143,8 @@ export type WallActivityEvent = {
   leadId?: string | null;
   leadNaam: string | null;
   actorNaam: string | null;
+  /** Offerte-orderwaarde ex btw (alleen bij offerte-events). */
+  orderwaardeEx?: number | null;
 };
 
 export type WallboardOverview = {
@@ -158,8 +160,9 @@ export type WallboardOverview = {
   vervolgTel: number;
   callersActive: number;
   /**
-   * Bel-ingepland vandaag —zelfde definitie als bel-rapportage:
-   * eerste `nieuw`-huisbezoek per lead, created_at vandaag, ingepland door beller/backoffice.
+   * Bel-ingepland vandaag —zelfde definitie als bel-rapportage (bruto):
+   * eerste `nieuw`-huisbezoek per lead (incl. geannuleerd), created_at vandaag,
+   * ingepland door beller/backoffice.
    */
   scheduledToday: number;
   advisorsInAppt: number;
@@ -246,14 +249,14 @@ export function buildWallboard(input: {
   callers.sort((a, b) => b.claimedAt.localeCompare(a.claimedAt));
 
   const belAfspraken = input.appointments.map(toBelAfspraak);
-  const eersteNieuwIds = eersteNieuweHuisbezoekIdPerLead(belAfspraken);
+  const eersteNieuwIds = eersteNieuwAnyStatusIdPerLead(belAfspraken);
 
   let scheduledToday = 0;
   const scheduled: WallScheduledAppt[] = [];
   const plannerCount = new Map<string, number>();
   for (const appt of input.appointments) {
     const bel = toBelAfspraak(appt);
-    if (!isHuisbezoekAfspraak(bel)) continue;
+    if (!isBrutoNieuwHuisbezoekBooking(bel)) continue;
     if (!appt.createdAt) continue;
     if (isoToYmd(appt.createdAt) !== day.ymd) continue;
     if (eersteNieuwIds.get(appt.leadId) !== appt.id) continue;

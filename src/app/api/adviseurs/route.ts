@@ -45,7 +45,7 @@ import { AMSTERDAM_TZ } from "@/lib/format";
 export const runtime = "nodejs";
 
 const ADVISEUR_PUBLIC =
-  "id, naam, email, factuur_email, telefoon, unite_lijn, unite_ext, actief, geblokkeerd, werktijd_start, werktijd_eind, start_adres, start_vanaf_huis_maandag, startdatum, bel_planning, rol, commissie_pct, bedrijfsnaam, kvk_nummer, btw_nummer, factuur_adres, factuur_postcode, factuur_plaats, iban, max_factuur_bedrag, contract_storage_path, contract_bestandsnaam, contract_uploaded_at, contract_sign_token, contract_sign_status, contract_sign_fields, contract_sent_at, contract_signed_at, kvk_uitreksel_storage_path, kvk_uitreksel_bestandsnaam, kvk_uitreksel_uploaded_at, interne_notities, profielfoto_path, created_at, updated_at";
+  "id, naam, email, factuur_email, telefoon, unite_lijn, unite_ext, actief, geblokkeerd, werktijd_start, werktijd_eind, start_adres, start_vanaf_huis_maandag, startdatum, bel_planning, voorkeur_straal_min, voorkeur_extra_provincies, rol, commissie_pct, bedrijfsnaam, kvk_nummer, btw_nummer, factuur_adres, factuur_postcode, factuur_plaats, iban, max_factuur_bedrag, contract_storage_path, contract_bestandsnaam, contract_uploaded_at, contract_sign_token, contract_sign_status, contract_sign_fields, contract_sent_at, contract_signed_at, kvk_uitreksel_storage_path, kvk_uitreksel_bestandsnaam, kvk_uitreksel_uploaded_at, interne_notities, profielfoto_path, created_at, updated_at";
 const ADVISEUR_PUBLIC_NO_FACTUUR_EMAIL = ADVISEUR_PUBLIC.replace(
   "email, factuur_email, ",
   "email, "
@@ -106,6 +106,8 @@ function isSchemaCompatError(error: SbError): boolean {
     msg.includes("start_adres") ||
     msg.includes("start_vanaf_huis_maandag") ||
     msg.includes("bel_planning") ||
+    msg.includes("voorkeur_straal_min") ||
+    msg.includes("voorkeur_extra_provincies") ||
     msg.includes("commissie_pct") ||
     msg.includes("bedrijfsnaam") ||
     msg.includes("kvk_nummer") ||
@@ -158,6 +160,8 @@ export async function GET(req: NextRequest) {
         error.message?.includes("start_vanaf_huis_maandag") ||
         error.message?.includes("startdatum") ||
         error.message?.includes("bel_planning") ||
+        error.message?.includes("voorkeur_straal_min") ||
+        error.message?.includes("voorkeur_extra_provincies") ||
         error.message?.includes("geblokkeerd") ||
         error.message?.includes("rol") ||
         error.message?.includes("commissie_pct") ||
@@ -597,6 +601,8 @@ export async function PATCH(req: NextRequest) {
     start_vanaf_huis_maandag?: boolean;
     startdatum?: string | null;
     bel_planning?: boolean;
+    voorkeur_straal_min?: number | null;
+    voorkeur_extra_provincies?: string[] | null;
     rol?: string;
     commissie_pct?: number | null;
     bedrijfsnaam?: string | null;
@@ -768,6 +774,22 @@ export async function PATCH(req: NextRequest) {
     }
     if (typeof body.bel_planning === "boolean") {
       patch.bel_planning = body.bel_planning;
+    }
+    if (body.voorkeur_straal_min !== undefined) {
+      const { clampVoorkeurStraalMin } = await import(
+        "@/lib/adviseur-voorkeursgebied"
+      );
+      patch.voorkeur_straal_min = clampVoorkeurStraalMin(
+        body.voorkeur_straal_min
+      );
+    }
+    if (body.voorkeur_extra_provincies !== undefined) {
+      const { normalizeExtraProvincies } = await import(
+        "@/lib/adviseur-voorkeursgebied"
+      );
+      patch.voorkeur_extra_provincies = normalizeExtraProvincies(
+        body.voorkeur_extra_provincies
+      );
     }
     if (body.rol !== undefined) {
       const r = normalizeRol(body.rol);
@@ -997,6 +1019,22 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (
+        (patch.voorkeur_straal_min !== undefined ||
+          patch.voorkeur_extra_provincies !== undefined) &&
+        (isMissingColumn(error, "voorkeur_straal_min") ||
+          isMissingColumn(error, "voorkeur_extra_provincies"))
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Voer eerst supabase/migrate-adviseur-voorkeursgebied.sql uit in Supabase.",
+            detail: error.message,
+          },
+          { status: 503 }
+        );
+      }
+
+      if (
         patch.startdatum !== undefined &&
         isMissingColumn(error, "startdatum")
       ) {
@@ -1028,6 +1066,12 @@ export async function PATCH(req: NextRequest) {
       }
       if (isMissingColumn(error, "bel_planning")) {
         delete slimPatch.bel_planning;
+      }
+      if (isMissingColumn(error, "voorkeur_straal_min")) {
+        delete slimPatch.voorkeur_straal_min;
+      }
+      if (isMissingColumn(error, "voorkeur_extra_provincies")) {
+        delete slimPatch.voorkeur_extra_provincies;
       }
       if (isMissingColumn(error, "startdatum")) {
         delete slimPatch.startdatum;

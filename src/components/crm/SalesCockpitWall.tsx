@@ -562,10 +562,16 @@ function ActivityTimelineCard({
   isLast: boolean;
 }) {
   const meta = activityMeta(event.kind);
+  const orderLabel =
+    event.kind === "offerte" &&
+    event.orderwaardeEx != null &&
+    event.orderwaardeEx > 0
+      ? formatEuroCompact(event.orderwaardeEx)
+      : event.detail;
   const sub = [
     event.leadNaam,
     event.actorNaam ? `door ${event.actorNaam}` : null,
-    !event.actorNaam && event.detail ? event.detail : null,
+    orderLabel,
   ]
     .filter(Boolean)
     .join(" · ");

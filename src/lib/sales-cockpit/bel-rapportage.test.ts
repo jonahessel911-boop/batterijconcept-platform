@@ -43,6 +43,14 @@ const overview = buildBelCockpitOverview({
       laatst_gebeld_at: "2026-11-25T11:00:00+01:00",
       laatst_gebeld_door: "b1",
     },
+    {
+      id: "l4",
+      naam: "D",
+      lead_number: "4",
+      status: "afspraak",
+      laatst_gebeld_at: "2026-11-26T13:55:00+01:00",
+      laatst_gebeld_door: "b1",
+    },
   ],
   afspraken: [
     {
@@ -55,6 +63,17 @@ const overview = buildBelCockpitOverview({
       adviseur_id: "adv1",
       ingepland_door_id: "b1",
     },
+    {
+      id: "a2",
+      lead_id: "l4",
+      created_at: "2026-11-26T14:00:00+01:00",
+      start_at: "2026-11-30T10:00:00+01:00",
+      status: "geannuleerd",
+      soort: "nieuw",
+      adviseur_id: "adv1",
+      ingepland_door_id: "b1",
+      geannuleerd_at: "2026-11-26T16:00:00+01:00",
+    },
   ],
 });
 
@@ -63,10 +82,18 @@ assert.deepEqual(
   ["vandaag", "week", "maand", "vorige_maand"]
 );
 const today = overview.periods.find((p) => p.id === "vandaag")!;
-assert.equal(today.current.gebeld, 2);
-assert.equal(today.current.ingepland, 1);
+assert.equal(today.current.gebeld, 3);
+assert.equal(today.current.ingepland, 2); // actief + geannuleerd
+assert.equal(today.current.geannuleerd, 1);
 assert.equal(today.current.geenInteresse, 1);
 assert.equal(today.previous.geenContact, 1);
+// Conversies op bruto ingepland: 2/3 gebeld → ingepland
+assert.equal(today.current.conv_gebeld_ingepland_pct, 66.67);
+const todayBoard = overview.leaderboards.vandaag.find((r) => r.id === "b1")!;
+assert.equal(todayBoard.ingepland, 2);
+assert.equal(todayBoard.convGebeldIngepland, 66.67);
+assert.equal(todayBoard.bereikt, 3); // 2 ingepland + 1 geen interesse
+assert.equal(todayBoard.convBereiktIngepland, 66.67);
 assert.ok(overview.series.length >= 120);
 assert.equal(overview.series.at(-1)?.key, "2026-11-26");
 assert.equal(overview.seriesTo, "2026-11-26");

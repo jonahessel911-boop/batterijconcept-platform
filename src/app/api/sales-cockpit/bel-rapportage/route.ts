@@ -3,7 +3,7 @@ import { fromZonedTime } from "date-fns-tz";
 import { requireSalesCockpitAdmin } from "@/lib/sales-cockpit/auth";
 import { buildBelCockpitOverview } from "@/lib/sales-cockpit/bel-rapportage";
 import {
-  isHuisbezoekAfspraak,
+  isBrutoNieuwHuisbezoekBooking,
   type BelConversieAfspraak,
   type BelConversieLead,
 } from "@/lib/bel-conversie";
@@ -149,9 +149,10 @@ export async function GET() {
     const afsprakenDag = [...afspraakById.values()];
 
     let leads: BelConversieLead[] = leadsRows;
+    // Bruto: ook geannuleerde eerste nieuw-bookings moeten hun lead meenemen.
     const huisbezoekIds = new Set(
       afsprakenDag
-        .filter((a) => isHuisbezoekAfspraak(a))
+        .filter((a) => isBrutoNieuwHuisbezoekBooking(a))
         .map((a) => a.lead_id)
     );
     const missingLeadIds = [...huisbezoekIds].filter(

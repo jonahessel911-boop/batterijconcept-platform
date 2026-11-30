@@ -204,6 +204,15 @@ export interface Adviseur {
    * false = niet in het bel-systeem (agenda blijft bestaan).
    */
   bel_planning?: boolean | null;
+  /**
+   * Geschatte max-rijtijd (minuten) vanaf start_adres voor voorkeursgebied.
+   * Default 60. Gebruikt door onderbezettingsbak.
+   */
+  voorkeur_straal_min?: number | null;
+  /**
+   * Extra NL-provincies die altijd tot het voorkeursgebied horen.
+   */
+  voorkeur_extra_provincies?: string[] | null;
   /** CRM-rol */
   rol?: GebruikerRol | null;
   /** Pad in storage-bucket adviseur-fotos */

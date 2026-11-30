@@ -534,6 +534,18 @@ export function isHuisbezoekAfspraak(a: BelConversieAfspraak): boolean {
 }
 
 /**
+ * Bruto nieuw-booking: `nieuw`, geen herplanning — ook als (later) geannuleerd.
+ * Gebruikt voor bel-rapportage “ingepland” + conversies.
+ */
+export function isBrutoNieuwHuisbezoekBooking(
+  a: BelConversieAfspraak
+): boolean {
+  if (!isHuisbezoekSoort(a)) return false;
+  if ((a.herpland_van_afspraak_id || "").trim()) return false;
+  return true;
+}
+
+/**
  * Eerste actieve (niet-geannuleerde) nieuwe huisbezoek per lead.
  * Bijklanten / 2e bezoek / vervolg tellen niet als bel-credit.
  */
@@ -564,7 +576,7 @@ export function eersteNieuwAnyStatusIdPerLead(
 ): Map<string, string> {
   const best = new Map<string, { id: string; at: number }>();
   for (const a of afspraken) {
-    if (!isHuisbezoekSoort(a) || !a.created_at) continue;
+    if (!isBrutoNieuwHuisbezoekBooking(a) || !a.created_at) continue;
     const at = new Date(a.created_at).getTime();
     if (!Number.isFinite(at)) continue;
     const prev = best.get(a.lead_id);
@@ -957,6 +969,9 @@ export function isEersteNieuweHuisbezoek(
  * Alleen created_at telt (ingepland) — niet start_at (dat is gelopen/bezoek).
  * Alleen het eerste nieuwe huisbezoek per lead (geen bijklant / 2e bezoek).
  * Leadstatus deur_niet_open / niet_gekwalificeerd telt niet mee (bruto af).
+ *
+ * Default: alleen actieve (niet-geannuleerde) eerste bookings.
+ * Met `includeGeannuleerd`: ook geannuleerde eerste `nieuw`-bookings (bruto).
  */
 export function huisbezoekLeadIdsOpDag(
   afspraken: BelConversieAfspraak[],
@@ -964,14 +979,21 @@ export function huisbezoekLeadIdsOpDag(
   end: Date,
   /** Volledige historie (of minstens alle nieuw-afspraken van deze leads). */
   historieAfspraken?: BelConversieAfspraak[],
-  leadStatusById?: ReadonlyMap<string, string | null> | null
+  leadStatusById?: ReadonlyMap<string, string | null> | null,
+  opts?: { includeGeannuleerd?: boolean }
 ): Set<string> {
-  const eersteIds = eersteNieuweHuisbezoekIdPerLead(
-    historieAfspraken ?? afspraken
-  );
+  const includeGeannuleerd = Boolean(opts?.includeGeannuleerd);
+  const pool = historieAfspraken ?? afspraken;
+  const eersteIds = includeGeannuleerd
+    ? eersteNieuwAnyStatusIdPerLead(pool)
+    : eersteNieuweHuisbezoekIdPerLead(pool);
   const ids = new Set<string>();
   for (const a of afspraken) {
-    if (!isHuisbezoekAfspraak(a)) continue;
+    if (includeGeannuleerd) {
+      if (!isBrutoNieuwHuisbezoekBooking(a)) continue;
+    } else if (!isHuisbezoekAfspraak(a)) {
+      continue;
+    }
     if (!a.created_at) continue;
     if (!inAmsterdamDayRange(a.created_at, start, end)) continue;
     if (eersteIds.get(a.lead_id) !== a.id) continue;

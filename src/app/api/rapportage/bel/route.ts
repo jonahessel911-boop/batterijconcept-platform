@@ -6,7 +6,7 @@ import { errMessage } from "@/lib/errors";
 import { COOKIE_NAME, verifySessionToken } from "@/lib/auth-session";
 import { normalizeRol } from "@/lib/rollen";
 import {
-  isHuisbezoekAfspraak,
+  isBrutoNieuwHuisbezoekBooking,
   type BelConversieAfspraak,
   type BelConversieLead,
 } from "@/lib/bel-conversie";
@@ -257,9 +257,10 @@ export async function GET(req: NextRequest) {
     if (adviseursRes.error) throw adviseursRes.error;
 
     let leads: BelConversieLead[] = leadsRows;
+    // Bruto: ook geannuleerde eerste nieuw-bookings moeten hun lead meenemen.
     const huisbezoekIds = new Set(
       afsprakenDag
-        .filter((a) => isHuisbezoekAfspraak(a))
+        .filter((a) => isBrutoNieuwHuisbezoekBooking(a))
         .map((a) => a.lead_id)
     );
     const missingLeadIds = [...huisbezoekIds].filter(

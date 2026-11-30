@@ -199,6 +199,8 @@ export type DayAdvisorOfferFlags = {
   created: boolean;
   sent: boolean;
   signed: boolean;
+  /** Orderwaarde ex btw van de relevante offerte-actie vandaag. */
+  orderwaardeEx?: number | null;
 };
 
 export type DayAdvisorAppt = {
@@ -250,6 +252,8 @@ export type DayOfferSignal = {
   created: boolean;
   sent: boolean;
   signed: boolean;
+  /** Orderwaarde ex btw van de offerte-actie vandaag. */
+  orderwaardeEx: number | null;
 };
 
 /** Live dagoverzicht (vandaag of gekozen dag). */
@@ -1173,6 +1177,7 @@ export function buildDayOverview(input: {
       created: false,
       sent: false,
       signed: false,
+      orderwaardeEx: null,
     };
     const meta = leadMetaById.get(a.leadId);
     offerSignals.push({
@@ -1186,6 +1191,10 @@ export function buildDayOverview(input: {
       created: flags.created,
       sent: flags.sent,
       signed: flags.signed,
+      orderwaardeEx:
+        flags.orderwaardeEx != null && Number.isFinite(flags.orderwaardeEx)
+          ? Number(flags.orderwaardeEx)
+          : null,
     });
   }
   // Offertes getekend vandaag zonder afspraak vandaag (oude offerte die later tekent).
@@ -1200,6 +1209,7 @@ export function buildDayOverview(input: {
       created: false,
       sent: false,
       signed: true,
+      orderwaardeEx: null,
     };
     const adviseurId = advisorForSignedOffer(
       offer,
@@ -1207,6 +1217,11 @@ export function buildDayOverview(input: {
       appointments
     );
     const meta = leadMetaById.get(offer.leadId);
+    const fromFlags =
+      flags.orderwaardeEx != null && Number.isFinite(flags.orderwaardeEx)
+        ? Number(flags.orderwaardeEx)
+        : null;
+    const fromOffer = Number(offer.ex) || 0;
     offerSignals.push({
       leadId: offer.leadId,
       leadNumber: meta?.leadNumber || offer.leadId,
@@ -1218,6 +1233,7 @@ export function buildDayOverview(input: {
       created: flags.created,
       sent: flags.sent,
       signed: true,
+      orderwaardeEx: fromFlags ?? (fromOffer > 0 ? fromOffer : null),
     });
   }
 

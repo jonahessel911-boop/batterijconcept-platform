@@ -15,11 +15,16 @@ import {
   sortBelQueue,
   sortPrioOmplannenBelQueue,
 } from "@/lib/bel-queue";
+import {
+  loadOnderbezettingSnapshot,
+  sortOnderbezettingBelQueue,
+} from "@/lib/bel-onderbezetting";
 import { isTerugbelSoort } from "@/lib/afspraak-soort";
 
 export type BelBakMode =
   | "normaal"
   | "provincie"
+  | "onderbezetting"
   | "annuleringen"
   | "prio_omplannen";
 
@@ -321,7 +326,7 @@ export async function claimNextBelLead(
     provincie?: string | null;
     /** Bij wisselen van bak: nooit oude claim hergebruiken. */
     forceNew?: boolean;
-    /** normaal | provincie | annuleringen | prio_omplannen */
+    /** normaal | provincie | onderbezetting | annuleringen | prio_omplannen */
     bak?: BelBakMode | null;
   }
 ): Promise<{
@@ -335,9 +340,11 @@ export async function claimNextBelLead(
       ? "annuleringen"
       : opts?.bak === "prio_omplannen"
         ? "prio_omplannen"
-        : opts?.provincie
-          ? "provincie"
-          : "normaal";
+        : opts?.bak === "onderbezetting"
+          ? "onderbezetting"
+          : opts?.provincie
+            ? "provincie"
+            : "normaal";
   const provincie =
     bak === "provincie" && opts?.provincie && isNlProvincie(opts.provincie)
       ? opts.provincie
@@ -504,23 +511,33 @@ export async function claimNextBelLead(
     throw leadsErr;
   }
 
-  const candidates = sortBelQueue(
-    ((rawLeads || []) as Lead[]).filter((l) => {
-      if (exclude.has(l.id)) return false;
-      if (!inNormaleBelQueue(l, appointmentLeadIds)) return false;
-      if (inAnnuleringBelQueue(l, afsprakenNormaal, appointmentLeadIds)) {
-        return false;
-      }
-      if (inPrioOmplannenBelQueue(l, afsprakenNormaal, appointmentLeadIds)) {
-        return false;
-      }
-      // inNormaleBelQueue excludes herplan; keep inBelQueue safety for phone etc.
-      if (!inBelQueue(l, appointmentLeadIds)) return false;
-      if (provincie && !leadInProvincie(l, provincie)) return false;
-      if (isBelClaimedByOther(l, callerId, now)) return false;
-      return true;
-    })
-  );
+  const filtered = ((rawLeads || []) as Lead[]).filter((l) => {
+    if (exclude.has(l.id)) return false;
+    if (!inNormaleBelQueue(l, appointmentLeadIds)) return false;
+    if (inAnnuleringBelQueue(l, afsprakenNormaal, appointmentLeadIds)) {
+      return false;
+    }
+    if (inPrioOmplannenBelQueue(l, afsprakenNormaal, appointmentLeadIds)) {
+      return false;
+    }
+    // inNormaleBelQueue excludes herplan; keep inBelQueue safety for phone etc.
+    if (!inBelQueue(l, appointmentLeadIds)) return false;
+    if (provincie && !leadInProvincie(l, provincie)) return false;
+    if (isBelClaimedByOther(l, callerId, now)) return false;
+    return true;
+  });
+
+  let candidates = sortBelQueue(filtered);
+  if (bak === "onderbezetting") {
+    try {
+      const snapshot = await loadOnderbezettingSnapshot(sb, { now });
+      candidates = sortOnderbezettingBelQueue(filtered, snapshot);
+    } catch (e) {
+      // Nooit claim-next laten crashen: val terug op normale volgorde.
+      console.warn("[bel-claim] onderbezetting snapshot mislukt:", e);
+      candidates = sortBelQueue(filtered);
+    }
+  }
 
   const claimed = await tryClaimFirstLead(
     sb,

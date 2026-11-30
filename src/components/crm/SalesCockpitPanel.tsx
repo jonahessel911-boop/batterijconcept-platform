@@ -2281,6 +2281,8 @@ type OfferEvent = {
   kind: OfferEventKind;
   adviseurNaam: string;
   leadLabel: string;
+  /** Orderwaarde ex btw van de offerte. */
+  orderwaardeEx: number | null;
 };
 
 type AfboekMomentEvent = {
@@ -2390,6 +2392,14 @@ function OfferToasts({
               {item.adviseurNaam}
               {item.leadLabel ? ` · ${item.leadLabel}` : ""}
             </p>
+            {item.orderwaardeEx != null && item.orderwaardeEx > 0 ? (
+              <p className="mt-1 text-sm font-semibold tabular-nums text-ink">
+                {formatEuro(item.orderwaardeEx)}
+                <span className="ml-1 text-[11px] font-medium text-muted">
+                  ex btw
+                </span>
+              </p>
+            ) : null}
           </div>
           <button
             type="button"
@@ -2456,6 +2466,14 @@ function SignedCelebration({
           <CheckCircle2 className="size-4" aria-hidden />
           Offerte getekend
         </p>
+        {event.orderwaardeEx != null && event.orderwaardeEx > 0 ? (
+          <p className="cockpit-pop-delay mt-4 font-display text-[clamp(1.6rem,5vw,2.8rem)] font-semibold tabular-nums text-white">
+            {formatEuro(event.orderwaardeEx)}
+            <span className="ml-2 text-[0.45em] font-medium text-white/70">
+              ex btw
+            </span>
+          </p>
+        ) : null}
         {event.leadLabel ? (
           <p className="cockpit-pop-delay mt-3 text-base font-medium text-white/80">
             {event.leadLabel}
@@ -2647,6 +2665,14 @@ function OfferMomentOverlay({
           )}
           {chip}
         </p>
+        {event.orderwaardeEx != null && event.orderwaardeEx > 0 ? (
+          <p className="offer-moment-pop-delay mt-5 font-display text-[clamp(2rem,7vw,4rem)] font-semibold tabular-nums leading-none text-white">
+            {formatEuro(event.orderwaardeEx)}
+            <span className="ml-2 align-middle text-[0.4em] font-medium text-white/70">
+              ex btw
+            </span>
+          </p>
+        ) : null}
         {event.leadLabel ? (
           <p className="offer-moment-pop-delay mt-4 text-[clamp(1.05rem,2.4vw,1.6rem)] font-medium text-white/85">
             {event.leadLabel}
@@ -3073,12 +3099,17 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
         if (next <= prev) continue;
         const adviseurNaam = signal.adviseurNaam || "Adviseur";
         const leadLabel = signal.leadNaam || "";
+        const orderwaardeEx =
+          signal.orderwaardeEx != null && signal.orderwaardeEx > 0
+            ? signal.orderwaardeEx
+            : null;
         if (next >= 3 && prev < 3) {
           const event: OfferEvent = {
             id: `signed-${signal.leadId}-${Date.now()}`,
             kind: "signed",
             adviseurNaam,
             leadLabel,
+            orderwaardeEx,
           };
           if (overviewMode === "live") {
             offerMomentSeenRef.current.add(`signed:${signal.leadId}`);
@@ -3092,6 +3123,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
             kind: "sent",
             adviseurNaam,
             leadLabel,
+            orderwaardeEx,
           };
           if (overviewMode === "live") {
             offerMomentSeenRef.current.add(`sent:${signal.leadId}`);
@@ -3105,6 +3137,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
             kind: "created",
             adviseurNaam,
             leadLabel,
+            orderwaardeEx,
           };
           if (overviewMode === "live") {
             offerMomentSeenRef.current.add(`created:${signal.leadId}`);
@@ -3156,6 +3189,10 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
           kind,
           adviseurNaam: ev.actorNaam || "Adviseur",
           leadLabel: ev.leadNaam || "",
+          orderwaardeEx:
+            ev.orderwaardeEx != null && ev.orderwaardeEx > 0
+              ? ev.orderwaardeEx
+              : null,
         });
       }
     },

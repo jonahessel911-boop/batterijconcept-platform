@@ -11,7 +11,7 @@ import {
   type BelConversieAfspraak,
   type BelConversieLead,
 } from "@/lib/bel-conversie";
-import { AMSTERDAM_TZ } from "@/lib/format";
+import { AMSTERDAM_TZ, formatEuro } from "@/lib/format";
 import { isAgendaAdviseur } from "@/lib/rollen";
 import {
   isBeforeStartdatum,
@@ -219,7 +219,9 @@ async function loadWallActivity(
       .limit(40),
     sb
       .from("offertes")
-      .select("id, lead_id, aangemaakt_door_id, created_at, status, offerte_nummer")
+      .select(
+        "id, lead_id, aangemaakt_door_id, created_at, status, offerte_nummer, subtotaal_ex_btw"
+      )
       .gte("created_at", startIso)
       .lte("created_at", endIso)
       .order("created_at", { ascending: false })
@@ -227,7 +229,7 @@ async function loadWallActivity(
     sb
       .from("offertes")
       .select(
-        "id, lead_id, aangemaakt_door_id, verzonden_op, status, offerte_nummer"
+        "id, lead_id, aangemaakt_door_id, verzonden_op, status, offerte_nummer, subtotaal_ex_btw"
       )
       .not("verzonden_op", "is", null)
       .gte("verzonden_op", startIso)
@@ -237,7 +239,7 @@ async function loadWallActivity(
     sb
       .from("offertes")
       .select(
-        "id, lead_id, aangemaakt_door_id, ondertekend_op, status, offerte_nummer"
+        "id, lead_id, aangemaakt_door_id, ondertekend_op, status, offerte_nummer, subtotaal_ex_btw"
       )
       .eq("status", "ondertekend")
       .not("ondertekend_op", "is", null)
@@ -248,7 +250,7 @@ async function loadWallActivity(
     sb
       .from("offertes")
       .select(
-        "id, lead_id, aangemaakt_door_id, updated_at, status, offerte_nummer"
+        "id, lead_id, aangemaakt_door_id, updated_at, status, offerte_nummer, subtotaal_ex_btw"
       )
       .in("status", ["afgewezen", "verlopen"])
       .gte("updated_at", startIso)
@@ -490,15 +492,17 @@ async function loadWallActivity(
           : String(row.aangemaakt_door_id);
       const leadId = String(row.lead_id);
       const nr = row.offerte_nummer ? String(row.offerte_nummer) : null;
+      const orderwaardeEx = num(row.subtotaal_ex_btw);
       push({
         id: `offer-c:${row.id}`,
         at: String(row.created_at),
         kind: "offerte",
         titel: nr ? `Offerte ${nr} aangemaakt` : "Offerte aangemaakt",
-        detail: null,
+        detail: orderwaardeEx > 0 ? `${formatEuro(orderwaardeEx)} ex btw` : null,
         leadId,
         leadNaam: leadName(leadId),
         actorNaam: actorName(actorId),
+        orderwaardeEx: orderwaardeEx > 0 ? orderwaardeEx : null,
       });
     }
   }
@@ -510,15 +514,17 @@ async function loadWallActivity(
           : String(row.aangemaakt_door_id);
       const leadId = String(row.lead_id);
       const nr = row.offerte_nummer ? String(row.offerte_nummer) : null;
+      const orderwaardeEx = num(row.subtotaal_ex_btw);
       push({
         id: `offer-s:${row.id}`,
         at: String(row.verzonden_op),
         kind: "offerte",
         titel: nr ? `Offerte ${nr} verstuurd` : "Offerte verstuurd",
-        detail: null,
+        detail: orderwaardeEx > 0 ? `${formatEuro(orderwaardeEx)} ex btw` : null,
         leadId,
         leadNaam: leadName(leadId),
         actorNaam: actorName(actorId),
+        orderwaardeEx: orderwaardeEx > 0 ? orderwaardeEx : null,
       });
     }
   }
@@ -530,15 +536,17 @@ async function loadWallActivity(
           : String(row.aangemaakt_door_id);
       const leadId = String(row.lead_id);
       const nr = row.offerte_nummer ? String(row.offerte_nummer) : null;
+      const orderwaardeEx = num(row.subtotaal_ex_btw);
       push({
         id: `offer-x:${row.id}`,
         at: String(row.ondertekend_op),
         kind: "offerte",
         titel: nr ? `Offerte ${nr} getekend` : "Offerte getekend",
-        detail: null,
+        detail: orderwaardeEx > 0 ? `${formatEuro(orderwaardeEx)} ex btw` : null,
         leadId,
         leadNaam: leadName(leadId),
         actorNaam: actorName(actorId),
+        orderwaardeEx: orderwaardeEx > 0 ? orderwaardeEx : null,
       });
     }
   }
@@ -947,6 +955,13 @@ async function loadWallBelCallers(sb: SupabaseClient): Promise<WallClaimRow[]> {
   );
 }
 
+type OfferFlagsState = {
+  created: boolean;
+  sent: boolean;
+  signed: boolean;
+  orderwaardeEx: number | null;
+};
+
 /**
  * Offerte-flags voor de live wall / dagoverzicht.
  * Alleen acties op de gekozen dag tellen — anders blijft een oud concept
@@ -956,11 +971,8 @@ async function loadOfferFlagsByLead(
   sb: SupabaseClient,
   leadIds: string[],
   dayYmd: string
-): Promise<Map<string, { created: boolean; sent: boolean; signed: boolean }>> {
-  const out = new Map<
-    string,
-    { created: boolean; sent: boolean; signed: boolean }
-  >();
+): Promise<Map<string, OfferFlagsState>> {
+  const out = new Map<string, OfferFlagsState>();
   if (leadIds.length === 0) return out;
   const { start, end } = amsDayBounds(dayYmd);
   const startIso = start.toISOString();
@@ -969,11 +981,37 @@ async function loadOfferFlagsByLead(
     if (!iso) return false;
     return iso >= startIso && iso <= endIso;
   };
+  const empty = (): OfferFlagsState => ({
+    created: false,
+    sent: false,
+    signed: false,
+    orderwaardeEx: null,
+  });
+  const applyAmount = (
+    prev: OfferFlagsState,
+    amount: number,
+    level: "created" | "sent" | "signed"
+  ) => {
+    if (!(amount > 0)) return;
+    if (level === "signed") {
+      prev.orderwaardeEx = amount;
+      return;
+    }
+    if (level === "sent" && !prev.signed) {
+      prev.orderwaardeEx = amount;
+      return;
+    }
+    if (level === "created" && !prev.sent && !prev.signed) {
+      prev.orderwaardeEx = amount;
+    }
+  };
 
   for (const ids of chunk(leadIds, 200)) {
     const { data, error } = await sb
       .from("offertes")
-      .select("lead_id, status, created_at, verzonden_op, ondertekend_op")
+      .select(
+        "lead_id, status, created_at, verzonden_op, ondertekend_op, subtotaal_ex_btw"
+      )
       .in("lead_id", ids)
       .in("status", ["concept", "verzonden", "ondertekend"]);
     if (error) {
@@ -984,7 +1022,9 @@ async function loadOfferFlagsByLead(
       ) {
         const retry = await sb
           .from("offertes")
-          .select("lead_id, status, created_at, ondertekend_op")
+          .select(
+            "lead_id, status, created_at, ondertekend_op, subtotaal_ex_btw"
+          )
           .in("lead_id", ids)
           .in("status", ["concept", "verzonden", "ondertekend"]);
         if (retry.error) throw new Error(retry.error.message);
@@ -997,23 +1037,22 @@ async function loadOfferFlagsByLead(
           const signedAt = row.ondertekend_op
             ? String(row.ondertekend_op)
             : null;
-          const prev = out.get(leadId) || {
-            created: false,
-            sent: false,
-            signed: false,
-          };
-          if (inDay(createdAt)) prev.created = true;
-          if (
-            status === "verzonden" &&
-            inDay(createdAt)
-          ) {
+          const amount = num(row.subtotaal_ex_btw);
+          const prev = out.get(leadId) || empty();
+          if (inDay(createdAt)) {
+            prev.created = true;
+            applyAmount(prev, amount, "created");
+          }
+          if (status === "verzonden" && inDay(createdAt)) {
             prev.created = true;
             prev.sent = true;
+            applyAmount(prev, amount, "sent");
           }
           if (status === "ondertekend" && inDay(signedAt)) {
             prev.created = true;
             prev.sent = true;
             prev.signed = true;
+            applyAmount(prev, amount, "signed");
           }
           out.set(leadId, prev);
         }
@@ -1027,25 +1066,28 @@ async function loadOfferFlagsByLead(
       const createdAt = row.created_at ? String(row.created_at) : null;
       const sentAt = row.verzonden_op ? String(row.verzonden_op) : null;
       const signedAt = row.ondertekend_op ? String(row.ondertekend_op) : null;
-      const prev = out.get(leadId) || {
-        created: false,
-        sent: false,
-        signed: false,
-      };
+      const amount = num(row.subtotaal_ex_btw);
+      const prev = out.get(leadId) || empty();
       // Alleen vandaag aangemaakt → “Aangemaakt”.
-      if (inDay(createdAt)) prev.created = true;
+      if (inDay(createdAt)) {
+        prev.created = true;
+        applyAmount(prev, amount, "created");
+      }
       // Vandaag verstuurd (of getekend met verzonden_op vandaag).
       if (inDay(sentAt) || (status === "ondertekend" && inDay(signedAt) && inDay(sentAt))) {
         prev.sent = true;
+        applyAmount(prev, amount, "sent");
         if (!prev.created && inDay(createdAt)) prev.created = true;
       }
       // Status verzonden zonder verzonden_op: alleen als vandaag aangemaakt.
       if (status === "verzonden" && !sentAt && inDay(createdAt)) {
         prev.sent = true;
+        applyAmount(prev, amount, "sent");
       }
       if (status === "ondertekend" && inDay(signedAt)) {
         prev.signed = true;
         prev.sent = true;
+        applyAmount(prev, amount, "signed");
         // Getekend vandaag telt ook als er vandaag een traject was.
         if (inDay(createdAt) || inDay(sentAt)) prev.created = true;
       }
@@ -1531,10 +1573,7 @@ export async function buildSalesCockpitReport(
     sb,
     dayLeadIds,
     dayYmd
-  ).catch(
-    () =>
-      new Map<string, { created: boolean; sent: boolean; signed: boolean }>()
-  );
+  ).catch(() => new Map<string, OfferFlagsState>());
   const leadMetaById = new Map(
     leads.map((l) => [l.id, { leadNumber: l.leadNumber, naam: l.naam }])
   );

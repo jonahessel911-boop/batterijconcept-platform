@@ -499,31 +499,43 @@ export function BelPanel({
     );
   }, [terugbelDue, normalQueue, uitgesteldIds]);
 
-  const current = useMemo(() => {
-    if (!currentId || !claimedLead || claimedLead.id !== currentId) {
-      return null;
-    }
-    if (callerId && claimedLead.bel_claimed_by !== callerId) {
-      return null;
-    }
+  /** Lead blijft zichtbaar ook bij claim-conflict — anders verdwijnt het scherm. */
+  const claimTakenOver = useMemo(() => {
+    if (!currentId || !callerId) return false;
     const live = leads.find((l) => l.id === currentId);
     if (
       live &&
-      callerId &&
       live.bel_claimed_by &&
       live.bel_claimed_by !== callerId &&
       isBelClaimActive(live.bel_claimed_at)
     ) {
+      return true;
+    }
+    if (
+      claimedLead &&
+      claimedLead.id === currentId &&
+      claimedLead.bel_claimed_by &&
+      claimedLead.bel_claimed_by !== callerId
+    ) {
+      return true;
+    }
+    return false;
+  }, [leads, currentId, claimedLead, callerId]);
+
+  const current = useMemo(() => {
+    if (!currentId || !claimedLead || claimedLead.id !== currentId) {
       return null;
     }
+    const live = leads.find((l) => l.id === currentId);
     if (!live) return claimedLead;
+    // Claim-velden van onze snapshot behouden (realtime mag die niet wegpoetsen).
     return {
       ...claimedLead,
       ...live,
       bel_claimed_by: claimedLead.bel_claimed_by,
       bel_claimed_at: claimedLead.bel_claimed_at,
     };
-  }, [leads, currentId, claimedLead, callerId]);
+  }, [leads, currentId, claimedLead]);
 
   const currentTerugbel = current
     ? activeBelAfspraak(afspraken, current.id)
@@ -621,7 +633,14 @@ export function BelPanel({
       };
       if (gen !== claimGenRef.current) return; // verouderde response
       if (!res.ok) {
-        if (currentIdRef.current && !opts?.forceNew) return;
+        // Nooit een open lead weggooien bij een mislukte volgende-claim.
+        if (currentIdRef.current) {
+          setClaimError(
+            data.error ||
+              "Nieuwe lead ophalen mislukt. Je huidige lead blijft open."
+          );
+          return;
+        }
         setCurrentId(null);
         setClaimedLead(null);
         setClaimError(data.error || "Claimen mislukt");
@@ -662,8 +681,13 @@ export function BelPanel({
       }
     } catch {
       if (gen !== claimGenRef.current) return;
+      if (currentIdRef.current) {
+        setClaimError(
+          "Nieuwe lead ophalen mislukt. Je huidige lead blijft open."
+        );
+        return;
+      }
       setClaimError("Claimen mislukt");
-      if (currentIdRef.current && !opts?.forceNew) return;
       setCurrentId(null);
       setClaimedLead(null);
     } finally {
@@ -703,6 +727,7 @@ export function BelPanel({
                 next.bel_claimed_by !== mine &&
                 isBelClaimActive(next.bel_claimed_at);
               if (other) {
+                // Lead blijft in beeld; alleen waarschuwen.
                 setClaimError(
                   "Deze lead is overgenomen door iemand anders. Klik Volgende voor een nieuwe lead."
                 );
@@ -729,6 +754,21 @@ export function BelPanel({
       provincie: null,
       forceNew: true,
       bak: "normaal",
+    });
+  }
+
+  async function startOnderbezettingBak() {
+    bakFilterRef.current = { mode: "onderbezetting", provincie: null };
+    setBakMode("onderbezetting");
+    setSelectedProvincie(null);
+    setClaimError(null);
+    setCurrentId(null);
+    setClaimedLead(null);
+    await releaseClaim();
+    await claimNext(null, {
+      provincie: null,
+      forceNew: true,
+      bak: "onderbezetting",
     });
   }
 
@@ -1370,7 +1410,8 @@ export function BelPanel({
             Welke belbak?
           </p>
           <p className="mt-2 text-sm text-muted">
-            Normale wachtrij, provincie, klant-annuleringen of PRIO omplannen.
+            Normale wachtrij, onderbezetting, provincie, klant-annuleringen of
+            PRIO omplannen.
           </p>
         </div>
         {eigenBellerId ? (
@@ -1390,6 +1431,23 @@ export function BelPanel({
             </p>
             <p className="mt-3 text-xs font-semibold text-green-dark">
               {allBelQueue.length} in de wachtrij
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => void startOnderbezettingBak()}
+            className="rounded-xl border border-[#5B4B8A]/35 bg-[#F5F2FB] px-5 py-5 text-left transition hover:border-[#5B4B8A]/60 hover:bg-[#EDE8F8]"
+          >
+            <p className="font-display text-base font-semibold text-ink">
+              Onderbezetting
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Eerst leads in voorkeursgebied van adviseurs met vul% duidelijk
+              onder gemiddelde. Is de vulling weer in balans → normale
+              belvolgorde.
+            </p>
+            <p className="mt-3 text-xs font-semibold text-[#5B4B8A]">
+              Zelfde pool · slimme prioriteit
             </p>
           </button>
           <button
@@ -1549,7 +1607,12 @@ export function BelPanel({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
-            onClick={() => void claimNext()}
+            onClick={() => {
+              setClaimError(null);
+              setCurrentId(null);
+              setClaimedLead(null);
+              void claimNext(null, { forceNew: true });
+            }}
             className="border border-green bg-green px-4 py-2 text-sm font-semibold text-white"
           >
             Opnieuw proberen
@@ -1714,6 +1777,15 @@ export function BelPanel({
     <div>
       {isAnnuleringenBak || isPrioBak ? null : terugbelBanner}
 
+      {claimError || claimTakenOver ? (
+        <div className="border-b border-[#C45A12]/30 bg-[#FFF6EE] px-4 py-2.5 sm:px-5">
+          <p className="text-sm text-[#C45A12]">
+            {claimError ||
+              "Deze lead is overgenomen door iemand anders. Klik Volgende voor een nieuwe lead."}
+          </p>
+        </div>
+      ) : null}
+
       <div
         className={[
           "flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:px-5",
@@ -1734,6 +1806,8 @@ export function BelPanel({
               ? "PRIO omplannen"
               : isAnnuleringenBak
               ? "Annuleringen"
+              : bakMode === "onderbezetting"
+                ? "Onderbezetting"
               : bakMode === "provincie" && selectedProvincie
                 ? `Provincie belbak · ${selectedProvincie}`
                 : "Normale belbak"}
