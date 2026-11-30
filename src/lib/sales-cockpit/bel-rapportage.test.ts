@@ -72,7 +72,7 @@ const overview = buildBelCockpitOverview({
       soort: "nieuw",
       adviseur_id: "adv1",
       ingepland_door_id: "b1",
-      geannuleerd_at: "2026-11-26T16:00:00+01:00",
+      updated_at: "2026-11-26T16:00:00+01:00",
     },
   ],
 });
