@@ -427,14 +427,9 @@ export async function claimNextBelLead(
     };
   }
 
-  // Verlopen / excluded claims loslaten — anders blokkeert unique index nieuwe claim
-  if (staleMineIds.length > 0) {
-    await sb
-      .from("leads")
-      .update({ bel_claimed_by: null, bel_claimed_at: null })
-      .eq("bel_claimed_by", callerId)
-      .in("id", staleMineIds);
-  }
+  // Stale claims níet meteen loslaten: anders faalt de UI-heartbeat terwijl
+  // we nog kandidaten laden (o.a. onderbezetting). Loslaten gebeurt pas
+  // vlak voor de nieuwe claim (RPC wist sowieso alle claims van deze beller).
 
   // 2) Kandidaten laden en sorteren
   const appointmentLeadIds = await loadAppointmentLeadIds(sb);
@@ -483,6 +478,14 @@ export async function claimNextBelLead(
             }),
             afspraken
           );
+
+    if (staleMineIds.length > 0) {
+      await sb
+        .from("leads")
+        .update({ bel_claimed_by: null, bel_claimed_at: null })
+        .eq("bel_claimed_by", callerId)
+        .in("id", staleMineIds);
+    }
 
     const claimed = await tryClaimFirstLead(
       sb,
@@ -539,6 +542,14 @@ export async function claimNextBelLead(
     }
   }
 
+  if (staleMineIds.length > 0) {
+    await sb
+      .from("leads")
+      .update({ bel_claimed_by: null, bel_claimed_at: null })
+      .eq("bel_claimed_by", callerId)
+      .in("id", staleMineIds);
+  }
+
   const claimed = await tryClaimFirstLead(
     sb,
     candidates.map((c) => c.id),
@@ -556,9 +567,10 @@ export async function heartbeatBelClaim(
   callerId: string,
   leadId: string
 ): Promise<boolean> {
+  const nowIso = new Date().toISOString();
   const { data, error } = await sb
     .from("leads")
-    .update({ bel_claimed_at: new Date().toISOString() })
+    .update({ bel_claimed_at: nowIso })
     .eq("id", leadId)
     .eq("bel_claimed_by", callerId)
     .select("id")
@@ -566,7 +578,12 @@ export async function heartbeatBelClaim(
 
   if (claimColumnsMissing(error)) return false;
   if (error) throw error;
-  return Boolean(data);
+  if (data) return true;
+
+  // Claim kwijt (race bij Volgende / timeout): probeer opnieuw te claimen
+  // als de lead vrij of verlopen is — niet als iemand anders hem vasthoudt.
+  const reclaimed = await tryClaimLead(sb, leadId, callerId);
+  return Boolean(reclaimed);
 }
 
 export async function releaseBelClaim(

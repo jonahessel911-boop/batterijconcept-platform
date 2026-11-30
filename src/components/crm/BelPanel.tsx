@@ -749,6 +749,8 @@ export function BelPanel({
     setBakMode("normaal");
     setSelectedProvincie(null);
     setClaimError(null);
+    setCurrentId(null);
+    setClaimedLead(null);
     await releaseClaim();
     await claimNext(null, {
       provincie: null,
@@ -850,6 +852,9 @@ export function BelPanel({
     const leadId = currentId;
     let cancelled = false;
     const tick = async () => {
+      // Tijdens claim-wissel geen heartbeat-fouten tonen (oude lead is
+      // tijdelijk losgelaten op de server).
+      if (claimingRef.current) return;
       try {
         const res = await fetch("/api/bel/heartbeat", {
           method: "POST",
@@ -859,22 +864,32 @@ export function BelPanel({
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
         };
-        if (cancelled) return;
-        if (!res.ok || !data.ok) {
-          const retry = await fetch("/api/bel/heartbeat", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ lead_id: leadId }),
-          });
-          const retryData = (await retry.json().catch(() => ({}))) as {
-            ok?: boolean;
-          };
-          if (cancelled) return;
-          if (retry.ok && retryData.ok) return;
-          setClaimError(
-            "Claim kon niet verlengd worden. Blijf op deze lead of klik Volgende."
+        if (cancelled || claimingRef.current) return;
+        if (res.ok && data.ok) {
+          // Geslaagde verlenging: tijdelijke waarschuwing weg.
+          setClaimError((prev) =>
+            prev && prev.includes("niet verlengd") ? null : prev
           );
+          return;
         }
+        const retry = await fetch("/api/bel/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lead_id: leadId }),
+        });
+        const retryData = (await retry.json().catch(() => ({}))) as {
+          ok?: boolean;
+        };
+        if (cancelled || claimingRef.current) return;
+        if (retry.ok && retryData.ok) {
+          setClaimError((prev) =>
+            prev && prev.includes("niet verlengd") ? null : prev
+          );
+          return;
+        }
+        setClaimError(
+          "Claim kon niet verlengd worden. Blijf op deze lead of klik Volgende."
+        );
       } catch {
         /* volgende tick */
       }
@@ -979,6 +994,8 @@ export function BelPanel({
       return next;
     });
     setNextMode(null);
+    setClaimError(null);
+    // claiming=true voorkomt heartbeat-fout op de oude lead tijdens wissel
     void claimNext(excludeId, { forceNew: true });
   }
 
@@ -1442,9 +1459,8 @@ export function BelPanel({
               Onderbezetting
             </p>
             <p className="mt-1 text-sm text-muted">
-              Eerst leads in voorkeursgebied van adviseurs met vul% duidelijk
-              onder gemiddelde. Is de vulling weer in balans → normale
-              belvolgorde.
+              Adviseurs/regio’s met de laagste vul% eerst. Zijn de
+              vulpercentages weer ongeveer gelijk → normale belvolgorde.
             </p>
             <p className="mt-3 text-xs font-semibold text-[#5B4B8A]">
               Zelfde pool · slimme prioriteit

@@ -56,7 +56,8 @@ Over de komende **±14 dagen**, voor elke planbare adviseur:
 
 Landelijk **gemiddelde vul%** = gemiddelde over die adviseurs.
 
-**Onderbezet** = vul% minstens **15 procentpunt onder** dat gemiddelde.
+**In balans** = verschil tussen hoogste en laagste vul% ≤ **15 procentpunt**  
+→ dan geen regio-boost (normale belvolgorde).
 
 ### Stap B — Voorkeursgebied van de adviseur
 
@@ -72,14 +73,12 @@ Een lead “hoort bij” een adviseur als de **provincie van de lead-postcode** 
 
 ### Stap C — Prioriteit in deze bak
 
-1. Bepaal welke adviseurs **onderbezet** zijn.
-2. Leads in hun voorkeursgebied komen **eerst**.
-3. Daarbinnen: eerst leads van de **meest** onderbezette adviseur, daarna de rest.
-4. Binnen zo’n groep: **zelfde sortering als de normale bak** (mail positief → vers → …).
-5. Leads buiten alle hot gebieden: daarna, weer met normale sortering.
-6. Zijn er **geen** duidelijk onderbezette adviseurs (of geen belbare leads in die gebieden)? → **puur normale belvolgorde**.
+1. Als vulling **in balans** is → **puur normale belvolgorde**.
+2. Anders: elke lead krijgt de **laagste vul%** van de adviseurs in wiens voorkeursgebied die lead valt.
+3. **Laagste vul% eerst** — de adviseur/regio met de laagste bezetting heeft altijd prio.
+4. Bij gelijke vul% (of leads zonder match): **zelfde sortering als de normale bak** (mail positief → vers → …).
 
-Zo trek je de lege agenda’s bij zonder de standaard belkwaliteit (verse leads, mail-intent) overboord te gooien.
+Zo krijgt de leegste agenda altijd voorrang totdat de vulpercentages weer dicht bij elkaar liggen.
 
 ---
 
@@ -98,11 +97,11 @@ Belbak kiezen
     │
     ├─ Normaal ─────────────► standaard prioriteit (landelijk)
     ├─ Provincie ───────────► zelfde prioriteit, 1 provincie
-    ├─ Onderbezetting ──────► eerst hot voorkeursgebieden,
-    │                         anders standaard prioriteit
+    ├─ Onderbezetting ──────► laagste vul% eerst (voorkeursgebied),
+    │                         bij balans → standaard prioriteit
     ├─ Annuleringen ────────► klant-cancels herplannen
     └─ PRIO omplannen ──────► backoffice-PRIO herplannen
 ```
 
 **Standaard prioriteit:** mail positief → verse leads → weinig/oud belpogingen.  
-**Onderbezetting:** vul% ver onder gemiddelde → leads in voorkeursgebied (straal + extras) eerst, tot de vulling weer recht is.
+**Onderbezetting:** adviseur/regio met **laagste vul%** altijd eerst; bij ongeveer gelijke vulling weer normale volgorde.

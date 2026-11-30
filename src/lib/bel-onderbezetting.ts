@@ -22,7 +22,6 @@ import {
 import {
   clampVoorkeurStraalMin,
   effectiveVoorkeurProvincies,
-  leadInAnyVoorkeurGebied,
   leadInVoorkeurGebied,
   normalizeExtraProvincies,
   type AdviseurVoorkeurInput,
@@ -61,7 +60,15 @@ export type OnderbezettingSnapshot = {
   at: number;
   avgVulPct: number | null;
   adviseurs: AdviseurVulling[];
+  /** Adviseurs ≥ GAP pp onder gemiddelde (signaal / UI). */
   onderbezet: AdviseurVulling[];
+  /**
+   * Alle adviseurs met meetbare vul%, gesorteerd laagste vul% eerst.
+   * Gebruikt voor bel-prioriteit zolang vulling niet in balans is.
+   */
+  opVulPct: AdviseurVulling[];
+  /** true als max−min vul% ≤ GAP → geen regio-boost. */
+  inBalans: boolean;
   hotProvincies: Set<NlProvincie>;
 };
 
@@ -224,6 +231,8 @@ export async function loadOnderbezettingSnapshot(
     avgVulPct: null,
     adviseurs: [],
     onderbezet: [],
+    opVulPct: [],
+    inBalans: true,
     hotProvincies: new Set(),
   };
   if (ids.length === 0) {
@@ -319,17 +328,27 @@ export async function loadOnderbezettingSnapshot(
       a.vulPct <= avgVulPct - ONDERBEZETTING_GAP_PP;
   }
 
-  const onderbezet = adviseurs
-    .filter((a) => a.onderbezet)
-    .sort(
-      (x, y) =>
-        (x.vulPct ?? 100) - (y.vulPct ?? 100) ||
-        y.vrij - x.vrij ||
-        x.naam.localeCompare(y.naam, "nl")
-    );
+  const byVul = (x: AdviseurVulling, y: AdviseurVulling) =>
+    (x.vulPct ?? 100) - (y.vulPct ?? 100) ||
+    y.vrij - x.vrij ||
+    x.naam.localeCompare(y.naam, "nl");
 
+  const opVulPct = adviseurs
+    .filter((a) => a.vulPct != null)
+    .sort(byVul);
+
+  const onderbezet = adviseurs.filter((a) => a.onderbezet).sort(byVul);
+
+  const vulNums = opVulPct.map((a) => a.vulPct as number);
+  const inBalans =
+    vulNums.length < 2 ||
+    Math.max(...vulNums) - Math.min(...vulNums) <= ONDERBEZETTING_GAP_PP;
+
+  // Prio-gebieden: altijd de laagste vul% (en verdere onderbezette) zolang
+  // niet in balans — niet alleen wie ≥15pp onder gemiddelde zit.
+  const prioAdviseurs = inBalans ? [] : opVulPct;
   const hotProvincies = new Set<NlProvincie>();
-  for (const a of onderbezet) {
+  for (const a of prioAdviseurs) {
     for (const p of a.voorkeurProvincies) hotProvincies.add(p);
   }
 
@@ -338,6 +357,8 @@ export async function loadOnderbezettingSnapshot(
     avgVulPct,
     adviseurs,
     onderbezet,
+    opVulPct,
+    inBalans,
     hotProvincies,
   };
   cache = { expiresAt: now.getTime() + CACHE_TTL_MS, snapshot };
@@ -345,38 +366,49 @@ export async function loadOnderbezettingSnapshot(
 }
 
 /**
- * Zelfde filter als normale bak, maar leads in hot voorkeursgebieden eerst;
- * daarbinnen (en als er geen hot regio’s zijn) standaard sortBelQueue.
+ * Laagste bezetting (vul%) heeft altijd prio: leads in dat voorkeursgebied
+ * eerst. Daarbinnen / bij gelijke vul%: standaard sortBelQueue.
+ * Bij ongeveer gelijke vulling (inBalans) → puur normale volgorde.
  */
 export function sortOnderbezettingBelQueue(
   leads: Lead[],
   snapshot: OnderbezettingSnapshot
 ): Lead[] {
   const sorted = sortBelQueue(leads);
-  if (snapshot.onderbezet.length === 0 || snapshot.hotProvincies.size === 0) {
+  const ranked =
+    snapshot.opVulPct?.length > 0
+      ? snapshot.opVulPct
+      : snapshot.onderbezet;
+  if (snapshot.inBalans || ranked.length === 0) {
     return sorted;
   }
 
-  const underfilled = snapshot.onderbezet;
-  const hot: Lead[] = [];
-  const rest: Lead[] = [];
-  for (const l of sorted) {
-    if (leadInAnyVoorkeurGebied(l, underfilled)) hot.push(l);
-    else rest.push(l);
-  }
-
-  const rankOf = (lead: Lead): number => {
-    for (let i = 0; i < underfilled.length; i++) {
-      if (leadInVoorkeurGebied(lead, underfilled[i])) return i;
+  /** Laagste vul% van elke adviseur wiens gebied de lead dekt. */
+  const bestVulPct = (lead: Lead): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (const a of ranked) {
+      if (a.vulPct == null) continue;
+      if (leadInVoorkeurGebied(lead, a)) {
+        best = Math.min(best, a.vulPct);
+      }
     }
-    return underfilled.length;
+    return best;
   };
 
-  // Stable: rank first, then original sortBelQueue order (index).
-  const hotIndexed = hot.map((l, i) => ({ l, i, rank: rankOf(l) }));
-  hotIndexed.sort((a, b) => a.rank - b.rank || a.i - b.i);
+  const indexed = sorted.map((l, i) => ({
+    l,
+    i,
+    vul: bestVulPct(l),
+  }));
+  indexed.sort((a, b) => {
+    const aHit = Number.isFinite(a.vul);
+    const bHit = Number.isFinite(b.vul);
+    if (aHit !== bHit) return aHit ? -1 : 1;
+    if (a.vul !== b.vul) return a.vul - b.vul; // laagste vul% eerst
+    return a.i - b.i; // behoud normale bel-volgorde bij gelijke vul%
+  });
 
-  return [...hotIndexed.map((x) => x.l), ...rest];
+  return indexed.map((x) => x.l);
 }
 
 export function clearOnderbezettingCache(): void {

@@ -65,26 +65,41 @@ function lead(partial: Partial<Lead> & { id: string; postcode: string }): Lead {
   } as Lead;
 }
 
+const lim = {
+  id: "adv-lim",
+  naam: "Lim",
+  start_adres: "6221 AA Maastricht",
+  voorkeur_straal_min: 60,
+  voorkeur_extra_provincies: [] as string[],
+  beschikbaar: 20,
+  geboekt: 4,
+  vrij: 16,
+  vulPct: 20,
+  onderbezet: true,
+  voorkeurProvincies: ["Limburg" as const],
+};
+const utr = {
+  id: "adv-utr",
+  naam: "Utr",
+  start_adres: "3511 AA Utrecht",
+  voorkeur_straal_min: 60,
+  voorkeur_extra_provincies: [] as string[],
+  beschikbaar: 20,
+  geboekt: 14,
+  vrij: 6,
+  vulPct: 70,
+  onderbezet: false,
+  voorkeurProvincies: ["Utrecht" as const],
+};
+
 const snapshot: OnderbezettingSnapshot = {
   at: Date.now(),
-  avgVulPct: 70,
-  adviseurs: [],
-  onderbezet: [
-    {
-      id: "adv-lim",
-      naam: "Lim",
-      start_adres: "6221 AA Maastricht",
-      voorkeur_straal_min: 60,
-      voorkeur_extra_provincies: [],
-      beschikbaar: 20,
-      geboekt: 4,
-      vrij: 16,
-      vulPct: 20,
-      onderbezet: true,
-      voorkeurProvincies: ["Limburg"],
-    },
-  ],
-  hotProvincies: new Set(["Limburg"]),
+  avgVulPct: 45,
+  adviseurs: [lim, utr],
+  onderbezet: [lim],
+  opVulPct: [lim, utr], // laagste vul% eerst
+  inBalans: false,
+  hotProvincies: new Set(["Limburg", "Utrecht"]),
 };
 
 const leads = [
@@ -101,11 +116,12 @@ const leads = [
 ];
 
 const sorted = sortOnderbezettingBelQueue(leads, snapshot);
-assert.equal(sorted[0]?.id, "l-lim", "onderbezette regio eerst");
+assert.equal(sorted[0]?.id, "l-lim", "laagste vul% (Limburg 20%) altijd eerst");
 assert.equal(sorted[1]?.id, "l-utr");
 
 const balanced: OnderbezettingSnapshot = {
   ...snapshot,
+  inBalans: true,
   onderbezet: [],
   hotProvincies: new Set(),
 };
@@ -113,7 +129,7 @@ const sortedBalanced = sortOnderbezettingBelQueue(leads, balanced);
 assert.equal(
   sortedBalanced[0]?.id,
   "l-utr",
-  "zonder onderbezetting: normale verse-first sort"
+  "in balans: normale verse-first sort"
 );
 
 console.log("adviseur-voorkeursgebied.test.ts ok");
