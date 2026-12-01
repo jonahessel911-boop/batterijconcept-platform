@@ -205,7 +205,7 @@ export function activeBelAfspraak(
 
 /**
  * Terugbel-afspraak die als chip bovenaan Bellen hoort (niet in de belwachtrij):
- * vanaf de Amsterdam-dag van het geplande moment tot afgevinkt/afgehandeld.
+ * pas vanaf het geplande moment (`start_at`), tot afgevinkt/afgehandeld.
  */
 export function isTerugbelDue(
   afspraak: Afspraak,
@@ -213,19 +213,25 @@ export function isTerugbelDue(
 ): boolean {
   if (!ACTIEVE_AFSPRAAK.has(afspraak.status)) return false;
   if (!isTerugbelSoort(afspraak.soort)) return false;
-  return amsterdamDayKey(afspraak.start_at) <= amsterdamDayKey(now);
+  const start = new Date(afspraak.start_at).getTime();
+  if (Number.isNaN(start)) return false;
+  return start <= now.getTime();
 }
 
 /**
- * Terugbel alleen tonen voor de medewerker die op de afspraak staat
- * (`adviseur_id`). Zo ziet callcenter geen warme terugbel van bv. Rik.
+ * Terugbel tonen voor wie hem moet bellen of zelf heeft ingepland:
+ * - `adviseur_id` (toegewezen medewerker), of
+ * - `ingepland_door_id` (wie de terugbel zette).
+ * Zo ziet een beller wél eigen terugbels, maar geen afspraken van andere planners.
  */
 export function isTerugbelForViewer(
-  afspraak: Pick<Afspraak, "adviseur_id">,
+  afspraak: Pick<Afspraak, "adviseur_id" | "ingepland_door_id">,
   viewerId: string | null | undefined
 ): boolean {
   if (!viewerId) return false;
-  return afspraak.adviseur_id === viewerId;
+  if (afspraak.adviseur_id === viewerId) return true;
+  if (afspraak.ingepland_door_id === viewerId) return true;
+  return false;
 }
 
 /** @deprecated alias — gebruik isTerugbelDue */
@@ -595,6 +601,43 @@ export function inNormaleBelQueue(
 ): boolean {
   if (isHerplanBelLead(lead)) return false;
   return inBelQueue(lead, appointmentLeadIds);
+}
+
+/**
+ * Lead hoort bij terugbel-flow (niet voor bak Nieuwe bellers):
+ * openstaande terugbel-afspraak en/of terugbellen-flag.
+ */
+export function isOpenTerugbelLead(
+  lead: Pick<Lead, "id" | "terugbellen">,
+  afspraken?: Afspraak[]
+): boolean {
+  if (lead.terugbellen) return true;
+  if (afspraken && activeBelAfspraak(afspraken, lead.id)) return true;
+  return false;
+}
+
+/**
+ * Lead heeft ooit een (warme) terugbel-afspraak gehad — ook voltooid/geannuleerd.
+ * Bak Nieuwe bellers moet koude leads houden, geen terugbel-cyclus.
+ */
+export function hasHadTerugbelAfspraak(
+  leadId: string,
+  afspraken: Afspraak[]
+): boolean {
+  return afspraken.some(
+    (a) => a.lead_id === leadId && isTerugbelSoort(a.soort)
+  );
+}
+
+/** Nieuwe-bellersbak: geen open terugbel én geen terugbel-historie. */
+export function isLaagstePrioBelLead(
+  lead: Pick<Lead, "id" | "terugbellen" | "terugbel_notitie">,
+  afspraken: Afspraak[]
+): boolean {
+  if (isOpenTerugbelLead(lead, afspraken)) return false;
+  if ((lead.terugbel_notitie || "").trim()) return false;
+  if (hasHadTerugbelAfspraak(lead.id, afspraken)) return false;
+  return true;
 }
 
 export function inBelQueue(

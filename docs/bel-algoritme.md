@@ -35,7 +35,9 @@ Binnen de pool sorteert het systeem zo (hoogste laag wint):
 
 **Normale bak** = deze sortering, landelijk, zonder regio-sturing.
 
-**Nieuwe bellers** = zelfde pool en regels, maar **exact omgekeerde** sortering (laagste prio / oudste eerst). Bedoeld voor trainingsbellers.
+**Nieuwe bellers** = zelfde pool, **omgekeerde** sortering (laagste prio / oudste eerst), maar **zonder** leads met terugbel-flag/-notitie of terugbel-historie in de koude wachtrij. Bedoeld voor trainingsbellers.
+
+**Terugbelchips** (alle bakken behalve herplan): alleen vanaf het **geplande tijdstip**, en alleen als jij de terugbel **toegewezen kreeg** of **zelf hebt ingepland** — niet die van andere planners.
 
 **Provincie-bak** = zelfde sortering als normaal, maar alleen leads in de gekozen provincie (via postcode).
 

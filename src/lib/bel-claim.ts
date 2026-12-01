@@ -10,6 +10,7 @@ import {
   inNormaleBelQueue,
   inPrioOmplannenBelQueue,
   isNlProvincie,
+  isLaagstePrioBelLead,
   leadInProvincie,
   sortAnnuleringBelQueue,
   sortBelQueue,
@@ -368,7 +369,10 @@ export async function claimNextBelLead(
   }
   if (mineErr) throw mineErr;
 
-  const needsAfspraken = bak === "annuleringen" || bak === "prio_omplannen";
+  const needsAfspraken =
+    bak === "annuleringen" ||
+    bak === "prio_omplannen" ||
+    bak === "laagste_prio";
   const afsprakenForMine = needsAfspraken
     ? await loadRecentAfsprakenForAnnuleringen(sb)
     : null;
@@ -416,6 +420,16 @@ export async function claimNextBelLead(
       if (provincie && !leadInProvincie(row, provincie)) {
         staleMineIds.push(row.id);
         continue;
+      }
+      if (bak === "laagste_prio") {
+        // Geen terugbel-historie / open afspraak in Nieuwe bellers
+        if (
+          appointmentLeadIdsForMine?.has(row.id) ||
+          !isLaagstePrioBelLead(row, afsprakenForMine || [])
+        ) {
+          staleMineIds.push(row.id);
+          continue;
+        }
       }
     }
     const { data: refreshed } = await sb
@@ -531,6 +545,10 @@ export async function claimNextBelLead(
     if (!inBelQueue(l, appointmentLeadIds)) return false;
     if (provincie && !leadInProvincie(l, provincie)) return false;
     if (isBelClaimedByOther(l, callerId, now)) return false;
+    // Nieuwe bellers: geen terugbel-flag, -notitie of -historie
+    if (bak === "laagste_prio" && !isLaagstePrioBelLead(l, afsprakenNormaal)) {
+      return false;
+    }
     return true;
   });
 

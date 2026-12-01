@@ -62,6 +62,7 @@ import {
   buildGeenContactOutcomePatch,
   inBelQueue,
   isTerugbelDue,
+  isTerugbelForViewer,
 } from "@/lib/bel-queue";
 import {
   belUitkomstEventPayload,
@@ -977,14 +978,19 @@ export function CrmShell() {
   }, [afspraken]);
 
   const terugbelDueCount = useMemo(() => {
+    const viewerId = adviseurFilter || sessionUser?.id || null;
     const due = new Set(
-      afspraken.filter((a) => isTerugbelDue(a)).map((a) => a.lead_id)
+      afspraken
+        .filter(
+          (a) => isTerugbelDue(a) && isTerugbelForViewer(a, viewerId)
+        )
+        .map((a) => a.lead_id)
     );
     return [...due].filter((id) => {
       const lead = belLeads.find((l) => l.id === id);
       return Boolean(lead?.telefoon?.trim());
     }).length;
-  }, [afspraken, belLeads]);
+  }, [afspraken, belLeads, adviseurFilter, sessionUser?.id]);
 
   const belQueueCount = useMemo(
     () =>
@@ -1898,6 +1904,9 @@ export function CrmShell() {
                           : userRol === "backoffice" || userRol === "admin"
                             ? sessionUser?.id
                             : undefined
+                    }
+                    terugbelViewerId={
+                      adviseurFilter || sessionUser?.id || undefined
                     }
                     lockAdviseur={userRol === "adviseur"}
                     onLeadUpdated={(id, patch) => {
