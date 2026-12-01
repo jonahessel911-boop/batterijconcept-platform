@@ -711,6 +711,14 @@ export function sortBelQueue(leads: Lead[], now = new Date()): Lead[] {
   });
 }
 
+/** Omgekeerde normale belvolgorde: laagste prio / oudste eerst (bak nieuwe bellers). */
+export function sortBelQueueLaagstePrio(
+  leads: Lead[],
+  now = new Date()
+): Lead[] {
+  return sortBelQueue(leads, now).reverse();
+}
+
 export function isNlProvincie(v: unknown): v is NlProvincie {
   return (
     typeof v === "string" &&

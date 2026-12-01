@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import type { Adviseur, Afspraak, Lead, LeadStatus } from "@/types/database";
 import { formatInTimeZone } from "date-fns-tz";
 import { nl } from "date-fns/locale";
@@ -41,6 +40,7 @@ import {
   maxBelpogingenVoor,
   sortAnnuleringBelQueue,
   sortBelQueue,
+  sortBelQueueLaagstePrio,
   sortPrioOmplannenBelQueue,
 } from "@/lib/bel-queue";
 import { BATTERIJCONCEPT_BEL_TEL_DISPLAY } from "@/lib/email/bel-telefoon";
@@ -436,6 +436,9 @@ export function BelPanel({
     if (bakMode === "provincie" && selectedProvincie) {
       return allBelQueue.filter((l) => leadInProvincie(l, selectedProvincie));
     }
+    if (bakMode === "laagste_prio") {
+      return sortBelQueueLaagstePrio(allBelQueue);
+    }
     return allBelQueue;
   }, [
     allBelQueue,
@@ -698,6 +701,40 @@ export function BelPanel({
   const claimNextRef = useRef(claimNext);
   claimNextRef.current = claimNext;
 
+  /** Open een terugbelafspraak in dit Bel-scherm (niet de leadpagina). */
+  async function openTerugbelLead(leadId: string) {
+    if (currentIdRef.current === leadId) return;
+    const gen = ++claimGenRef.current;
+    setClaiming(true);
+    setClaimError(null);
+    try {
+      const res = await fetch("/api/bel/claim-next", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead_id: leadId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        lead?: Lead | null;
+        error?: string;
+      };
+      if (gen !== claimGenRef.current) return;
+      if (!res.ok || !data.lead) {
+        setClaimError(
+          data.error || "Terugbelafspraak openen mislukt"
+        );
+        return;
+      }
+      setClaimedLead(data.lead);
+      setCurrentId(data.lead.id);
+      onLeadUpdated(data.lead.id, data.lead);
+    } catch {
+      if (gen !== claimGenRef.current) return;
+      setClaimError("Terugbelafspraak openen mislukt");
+    } finally {
+      if (gen === claimGenRef.current) setClaiming(false);
+    }
+  }
+
   /** Live claims + nieuwe leads, zonder pagina-refresh. */
   useEffect(() => {
     let channel: ReturnType<
@@ -756,6 +793,21 @@ export function BelPanel({
       provincie: null,
       forceNew: true,
       bak: "normaal",
+    });
+  }
+
+  async function startLaagstePrioBak() {
+    bakFilterRef.current = { mode: "laagste_prio", provincie: null };
+    setBakMode("laagste_prio");
+    setSelectedProvincie(null);
+    setClaimError(null);
+    setCurrentId(null);
+    setClaimedLead(null);
+    await releaseClaim();
+    await claimNext(null, {
+      provincie: null,
+      forceNew: true,
+      bak: "laagste_prio",
     });
   }
 
@@ -1427,8 +1479,8 @@ export function BelPanel({
             Welke belbak?
           </p>
           <p className="mt-2 text-sm text-muted">
-            Normale wachtrij, onderbezetting, provincie, klant-annuleringen of
-            PRIO omplannen.
+            Normale wachtrij, nieuwe bellers, onderbezetting, provincie,
+            klant-annuleringen of PRIO omplannen.
           </p>
         </div>
         {eigenBellerId ? (
@@ -1448,6 +1500,22 @@ export function BelPanel({
             </p>
             <p className="mt-3 text-xs font-semibold text-green-dark">
               {allBelQueue.length} in de wachtrij
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => void startLaagstePrioBak()}
+            className="rounded-xl border border-[#6B7280]/35 bg-[#F4F5F6] px-5 py-5 text-left transition hover:border-[#6B7280]/55 hover:bg-[#ECEEF0]"
+          >
+            <p className="font-display text-base font-semibold text-ink">
+              Nieuwe bellers
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Zelfde pool als normaal, maar omgekeerde volgorde: laagste
+              prioriteit / oudste leads eerst.
+            </p>
+            <p className="mt-3 text-xs font-semibold text-[#4B5563]">
+              {allBelQueue.length} in de wachtrij · omgekeerde prio
             </p>
           </button>
           <button
@@ -1694,31 +1762,40 @@ export function BelPanel({
           Terugbellen ({terugbelDue.length}) — bovenaan tot afgevinkt
         </p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {terugbelDue.map(({ lead, afspraak, warm }) => (
-            <Link
-              key={afspraak.id}
-              href={`/leads/${lead.id}`}
-              className={[
-                "inline-flex max-w-full items-center gap-2 border px-2.5 py-1 text-left text-xs transition",
-                warm
-                  ? "border-[#C9A227]/50 bg-[#FFF8D6] text-[#8A6D00] hover:border-[#C9A227]"
-                  : "border-[#C45A12]/35 bg-white text-ink hover:border-[#C45A12]",
-              ].join(" ")}
-            >
-              <span
+          {terugbelDue.map(({ lead, afspraak, warm }) => {
+            const active = currentId === lead.id;
+            return (
+              <button
+                key={afspraak.id}
+                type="button"
+                disabled={claiming}
+                onClick={() => void openTerugbelLead(lead.id)}
                 className={[
-                  "shrink-0 font-bold tabular-nums",
-                  warm ? "text-[#8A6D00]" : "text-[#C45A12]",
+                  "inline-flex max-w-full items-center gap-2 border px-2.5 py-1 text-left text-xs transition disabled:opacity-60",
+                  active
+                    ? warm
+                      ? "border-[#C9A227] bg-[#FFF8D6] text-[#8A6D00] ring-1 ring-[#C9A227]/40"
+                      : "border-[#C45A12] bg-white text-ink ring-1 ring-[#C45A12]/30"
+                    : warm
+                      ? "border-[#C9A227]/50 bg-[#FFF8D6] text-[#8A6D00] hover:border-[#C9A227]"
+                      : "border-[#C45A12]/35 bg-white text-ink hover:border-[#C45A12]",
                 ].join(" ")}
               >
-                {formatTimeNl(afspraak.start_at)}
-              </span>
-              <span className="truncate font-medium">
-                {warm ? "★ " : ""}
-                {lead.naam}
-              </span>
-            </Link>
-          ))}
+                <span
+                  className={[
+                    "shrink-0 font-bold tabular-nums",
+                    warm ? "text-[#8A6D00]" : "text-[#C45A12]",
+                  ].join(" ")}
+                >
+                  {formatTimeNl(afspraak.start_at)}
+                </span>
+                <span className="truncate font-medium">
+                  {warm ? "★ " : ""}
+                  {lead.naam}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     ) : null;
@@ -1824,6 +1901,8 @@ export function BelPanel({
               ? "Annuleringen"
               : bakMode === "onderbezetting"
                 ? "Onderbezetting"
+              : bakMode === "laagste_prio"
+                ? "Nieuwe bellers"
               : bakMode === "provincie" && selectedProvincie
                 ? `Provincie belbak · ${selectedProvincie}`
                 : "Normale belbak"}

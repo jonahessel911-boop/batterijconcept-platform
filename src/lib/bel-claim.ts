@@ -13,6 +13,7 @@ import {
   leadInProvincie,
   sortAnnuleringBelQueue,
   sortBelQueue,
+  sortBelQueueLaagstePrio,
   sortPrioOmplannenBelQueue,
 } from "@/lib/bel-queue";
 import {
@@ -23,6 +24,7 @@ import { isTerugbelSoort } from "@/lib/afspraak-soort";
 
 export type BelBakMode =
   | "normaal"
+  | "laagste_prio"
   | "provincie"
   | "onderbezetting"
   | "annuleringen"
@@ -326,7 +328,7 @@ export async function claimNextBelLead(
     provincie?: string | null;
     /** Bij wisselen van bak: nooit oude claim hergebruiken. */
     forceNew?: boolean;
-    /** normaal | provincie | onderbezetting | annuleringen | prio_omplannen */
+    /** normaal | laagste_prio | provincie | onderbezetting | annuleringen | prio_omplannen */
     bak?: BelBakMode | null;
   }
 ): Promise<{
@@ -342,9 +344,11 @@ export async function claimNextBelLead(
         ? "prio_omplannen"
         : opts?.bak === "onderbezetting"
           ? "onderbezetting"
-          : opts?.provincie
-            ? "provincie"
-            : "normaal";
+          : opts?.bak === "laagste_prio"
+            ? "laagste_prio"
+            : opts?.provincie
+              ? "provincie"
+              : "normaal";
   const provincie =
     bak === "provincie" && opts?.provincie && isNlProvincie(opts.provincie)
       ? opts.provincie
@@ -530,7 +534,10 @@ export async function claimNextBelLead(
     return true;
   });
 
-  let candidates = sortBelQueue(filtered);
+  let candidates =
+    bak === "laagste_prio"
+      ? sortBelQueueLaagstePrio(filtered)
+      : sortBelQueue(filtered);
   if (bak === "onderbezetting") {
     try {
       const snapshot = await loadOnderbezettingSnapshot(sb, { now });
@@ -560,6 +567,68 @@ export async function claimNextBelLead(
   }
 
   return { lead: null, mode: "empty" };
+}
+
+/**
+ * Claim één specifieke lead (bijv. terugbelafspraak openen in Bel-tab).
+ * Laat andere claims van deze beller los; faalt als iemand anders hem vasthoudt.
+ */
+export async function claimSpecificBelLead(
+  sb: SupabaseClient,
+  callerId: string,
+  leadId: string
+): Promise<{
+  lead: Lead | null;
+  mode: "existing" | "new" | "busy" | "missing" | "nocolumn";
+}> {
+  const now = new Date();
+  const { data: row, error } = await sb
+    .from("leads")
+    .select("*")
+    .eq("id", leadId)
+    .maybeSingle();
+
+  if (claimColumnsMissing(error)) {
+    return { lead: null, mode: "nocolumn" };
+  }
+  if (error) throw error;
+  if (!row) return { lead: null, mode: "missing" };
+
+  const existing = row as Lead;
+  if (
+    existing.bel_claimed_by === callerId &&
+    isBelClaimActive(existing.bel_claimed_at, now)
+  ) {
+    const { data: refreshed } = await sb
+      .from("leads")
+      .update({ bel_claimed_at: now.toISOString() })
+      .eq("id", leadId)
+      .eq("bel_claimed_by", callerId)
+      .select("*")
+      .maybeSingle();
+    return {
+      lead: (refreshed as Lead) || existing,
+      mode: "existing",
+    };
+  }
+
+  if (isBelClaimedByOther(existing, callerId, now)) {
+    return { lead: null, mode: "busy" };
+  }
+
+  // JS-fallback wist andere claims niet; doe dat hier expliciet.
+  await sb
+    .from("leads")
+    .update({ bel_claimed_by: null, bel_claimed_at: null })
+    .eq("bel_claimed_by", callerId)
+    .neq("id", leadId);
+
+  const claimed = await tryClaimLead(sb, leadId, callerId);
+  if (claimed) {
+    return { lead: claimed, mode: "new" };
+  }
+
+  return { lead: null, mode: "busy" };
 }
 
 export async function heartbeatBelClaim(

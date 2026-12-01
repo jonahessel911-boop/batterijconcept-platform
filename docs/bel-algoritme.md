@@ -35,7 +35,9 @@ Binnen de pool sorteert het systeem zo (hoogste laag wint):
 
 **Normale bak** = deze sortering, landelijk, zonder regio-sturing.
 
-**Provincie-bak** = zelfde sortering, maar alleen leads in de gekozen provincie (via postcode).
+**Nieuwe bellers** = zelfde pool en regels, maar **exact omgekeerde** sortering (laagste prio / oudste eerst). Bedoeld voor trainingsbellers.
+
+**Provincie-bak** = zelfde sortering als normaal, maar alleen leads in de gekozen provincie (via postcode).
 
 **Annuleringen / PRIO omplannen** = aparte pools (klant-afzegging vs. backoffice-PRIO), niet via de normale lead-status-wachtrij.
 
@@ -93,6 +95,7 @@ Zo krijgt de leegste agenda **deze week** altijd voorrang; pas als die week rech
 Belbak kiezen
     │
     ├─ Normaal ─────────────► standaard prioriteit (landelijk)
+    ├─ Nieuwe bellers ──────► omgekeerde standaard prioriteit
     ├─ Provincie ───────────► zelfde prioriteit, 1 provincie
     ├─ Onderbezetting ──────► eerst deze week (laagste vul%),
     │                         anders volgende week; bij balans → standaard
@@ -101,4 +104,5 @@ Belbak kiezen
 ```
 
 **Standaard prioriteit:** mail positief → verse leads → weinig/oud belpogingen.  
+**Nieuwe bellers:** precies die volgorde omgedraaid (oudste / laagste prio eerst).  
 **Onderbezetting:** altijd eerst **deze week** op laagste vul%; is die week in balans → **volgende week**; anders normale volgorde.
