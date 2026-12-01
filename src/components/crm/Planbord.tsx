@@ -64,6 +64,10 @@ import {
   koppelWeergaveNaam,
 } from "@/lib/installatie-koppel";
 import {
+  provincieAfkorting,
+  provincieVanPostcode,
+} from "@/lib/postcode-provincie";
+import {
   installatieProductRegelsVoorMonteur,
   isInstallatieProductRegel,
 } from "@/lib/offerte-regels";
@@ -94,7 +98,16 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { Check, Copy, Phone, UserRound, Users, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Phone,
+  UserRound,
+  Users,
+  X,
+} from "lucide-react";
 import {
   agendaWeekJumpOptions,
   isSchouwdagDefinitief,
@@ -312,8 +325,22 @@ function productenUitOfferteRegels(
     .filter((r) => r.omschrijving);
 }
 
-function klantPlaats(p: Project): string | null {
-  return leadOf(p)?.plaats?.trim() || null;
+/** "Groningen GRO" — plaats plus provinciecode, voor de weekmatrix. */
+function klantLocatieKort(p: Project): string | null {
+  const lead = leadOf(p);
+  const plaats = lead?.plaats?.trim() || "";
+  const afk = provincieAfkorting(provincieVanPostcode(lead?.postcode));
+  if (plaats && afk) return `${plaats} ${afk}`;
+  return plaats || afk;
+}
+
+function koppelMonteurNamen(k: InstallatiePartnerKoppel): string[] {
+  return [k.monteur_1, k.monteur_2]
+    .map((m) => {
+      const row = Array.isArray(m) ? m[0] : m;
+      return row?.naam?.trim() || "";
+    })
+    .filter(Boolean);
 }
 
 function projectSearchText(p: Project): string {
@@ -1699,7 +1726,7 @@ function EventCard({
       : planbordKindLabel(bar.kind, false, bar.project);
   const timeRange = formatTimeRangeNl(bar.at, bar.duurMinuten);
   const naam = klantNaam(bar.project);
-  const plaats = klantPlaats(bar.project);
+  const plaats = klantLocatieKort(bar.project);
   const adresLines = leadAdresLines(lead);
   const tel = lead?.telefoon?.trim() || null;
   const duurLabel =
@@ -3983,7 +4010,7 @@ function TimedDayBlock({
       : planbordKindLabel(bar.kind, false, bar.project);
   const timeRange = formatTimeRangeNl(bar.at, bar.duurMinuten);
   const naam = klantNaam(bar.project);
-  const plaats = klantPlaats(bar.project);
+  const plaats = klantLocatieKort(bar.project);
   const tel = lead?.telefoon?.trim() || null;
   const titleCls = "text-ink";
   const mutedCls = "text-muted";
@@ -4390,19 +4417,20 @@ function MatrixJobLink({
   const past = isBarPast(bar);
   const time = bar.at ? formatTimeNl(bar.at) : "";
   const naam = klantAchternaam(bar.project);
+  const locatie = klantLocatieKort(bar.project);
   const style = KIND_STYLE[bar.kind];
   return (
     <button
       type="button"
       onClick={() => onSelect?.(bar)}
       className={cn(
-        "flex w-full min-w-0 items-baseline gap-1 truncate rounded-md border px-1.5 py-0.5 text-left leading-tight",
+        "flex w-full min-w-0 items-baseline gap-1 overflow-hidden rounded-md border px-1.5 py-0.5 text-left leading-tight",
         style.bg,
         style.border,
         past ? "opacity-45" : "",
         selected ? "ring-1 ring-[#0D9488]" : "hover:opacity-90"
       )}
-      title={`${time} ${klantNaam(bar.project)}`}
+      title={[time, klantNaam(bar.project), locatie].filter(Boolean).join(" · ")}
     >
       {time ? (
         <span
@@ -4415,13 +4443,20 @@ function MatrixJobLink({
           {time}
         </span>
       ) : null}
-      <span
-        className={cn(
-          "min-w-0 truncate text-[11px] font-semibold text-ink",
-          past ? "line-through opacity-80" : ""
-        )}
-      >
-        {naam}
+      <span className="min-w-0 flex-1">
+        <span
+          className={cn(
+            "block truncate text-[11px] font-semibold text-ink",
+            past ? "line-through opacity-80" : ""
+          )}
+        >
+          {naam}
+        </span>
+        {locatie ? (
+          <span className="block truncate text-[10px] font-medium text-muted">
+            {locatie}
+          </span>
+        ) : null}
       </span>
     </button>
   );
@@ -4503,6 +4538,9 @@ function WeekKoppelMatrix({
   const toonSchouw = !soortFilter || soortFilter === "schouw";
   const toonService = !soortFilter || soortFilter === "service";
   const colCount = Math.max(1, kolommen.length);
+  const [dichteKoppels, setDichteKoppels] = useState<Set<string>>(
+    () => new Set()
+  );
 
   function buitenMaand(d: DayCol) {
     return Boolean(monthPrefix) && !d.key.startsWith(monthPrefix ?? "");
@@ -4720,10 +4758,42 @@ function WeekKoppelMatrix({
             </tr>
           ) : null}
           {toonInstallatie &&
-            actieveKoppels.map((k) =>
-              rij(
+            actieveKoppels.map((k) => {
+              const monteurs = koppelMonteurNamen(k);
+              const open = !dichteKoppels.has(k.id);
+              return rij(
                 `koppel-${k.id}`,
-                koppelRijLabel(k),
+                <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDichteKoppels((cur) => {
+                        const next = new Set(cur);
+                        if (next.has(k.id)) next.delete(k.id);
+                        else next.add(k.id);
+                        return next;
+                      })
+                    }
+                    className="flex w-full items-center gap-1 text-left text-[13px] font-semibold text-ink"
+                    aria-expanded={open}
+                  >
+                    {open ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted" />
+                    )}
+                    <span className="min-w-0 truncate">{koppelRijLabel(k)}</span>
+                  </button>
+                  {open ? (
+                    <ul className="mt-1 space-y-0.5 pl-5 text-[12px] font-medium leading-snug text-muted">
+                      {monteurs.length > 0 ? (
+                        monteurs.map((naam) => <li key={naam}>{naam}</li>)
+                      ) : (
+                        <li>Geen monteurs gekoppeld</li>
+                      )}
+                    </ul>
+                  ) : null}
+                </div>,
                 (d) => {
                   const jobs = jobsOpDag(
                     installatieBars.filter(
@@ -4754,8 +4824,8 @@ function WeekKoppelMatrix({
                   );
                 },
                 { indent: true, sluitFeestdag: true }
-              )
-            )}
+              );
+            })}
           {toonInstallatie && losseInstallaties.length > 0
             ? rij(
                 "zonder-koppel",

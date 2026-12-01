@@ -914,56 +914,7 @@ export function PartnerSlotPicker({
 
           {selectedDay ? (
             <div>
-              {soort === "installatie" ? (
-                <div className="grid grid-cols-2 gap-2">
-                  {daySlots.map((s) => {
-                    const selected = value === s.start_at;
-                    const busySlot = s.beschikbaar === false;
-                    return (
-                      <button
-                        key={s.start_at}
-                        type="button"
-                        disabled={disabled}
-                        title={
-                          busySlot
-                            ? `${s.reason || "Bezet"} — klik om te overschrijven`
-                            : undefined
-                        }
-                        onClick={() => pickSlot(s)}
-                        className={cn(
-                          "rounded-lg border px-3 py-3 text-left transition",
-                          selected
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : busySlot
-                              ? "border-destructive/30 bg-destructive/10 text-destructive hover:border-destructive"
-                              : "border-border bg-background hover:border-primary"
-                        )}
-                      >
-                        <span className="block text-sm font-semibold">
-                          {s.venster === "ochtend" ? "Ochtend" : "Middag"}
-                          {busySlot ? " · vol" : ""}
-                        </span>
-                        <span
-                          className={cn(
-                            "mt-0.5 block text-xs",
-                            selected
-                              ? "text-primary-foreground/80"
-                              : "text-muted-foreground"
-                          )}
-                        >
-                          {s.venster === "ochtend"
-                            ? "08:00–12:00"
-                            : "13:00–17:00"}
-                          {s.capaciteit
-                            ? ` · ${s.bezet ?? 0}/${s.capaciteit} bezet`
-                            : ""}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="space-y-3">
+              <div className="space-y-3">
                   {(
                     [
                       ["ochtend", "Ochtend", ochtendSlots],
@@ -1008,7 +959,6 @@ export function PartnerSlotPicker({
                     )
                   )}
                 </div>
-              )}
 
               {daySlots.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
@@ -1050,7 +1000,7 @@ export function PartnerSlotPicker({
         <div
           className={cn(
             "flex items-start justify-between gap-2 rounded-lg border px-3 py-2.5",
-            soort !== "installatie" && selectedSlot?.beschikbaar === false
+            selectedSlot?.beschikbaar === false
               ? "border-destructive/30 bg-destructive/10 text-destructive"
               : "border-primary/25 bg-primary/5 text-foreground"
           )}
@@ -1058,28 +1008,16 @@ export function PartnerSlotPicker({
           <div className="min-w-0">
             <p className="text-sm font-semibold">
               {formatDateTimeNl(value)}
-              {soort !== "installatie" && selectedSlot?.beschikbaar === false ? (
+              {selectedSlot?.beschikbaar === false ? (
                 <span className="ml-1.5 font-normal text-muted-foreground">
                   overschrijving
                 </span>
               ) : null}
             </p>
-            {soort === "installatie" &&
-            (selectedBest?.koppel_naam ||
-              gekozenInstallatieDag?.koppels.find(
-                (k) => k.id === (koppelId || gekozenTeamId)
-              )?.naam) ? (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {selectedBest?.koppel_naam ||
-                  gekozenInstallatieDag?.koppels.find(
-                    (k) => k.id === (koppelId || gekozenTeamId)
-                  )?.naam}
-              </p>
-            ) : soort === "schouw" && gekozenReis ? (
+            {gekozenReis ? (
               <p className="mt-0.5 text-xs text-muted-foreground">{gekozenReis}</p>
             ) : null}
-            {soort !== "installatie" &&
-            selectedSlot?.beschikbaar === false &&
+            {selectedSlot?.beschikbaar === false &&
             selectedSlot.reason ? (
               <p className="mt-0.5 text-xs">{selectedSlot.reason}</p>
             ) : null}
@@ -1121,42 +1059,15 @@ export function PartnerSlotPicker({
                   AMSTERDAM_TZ,
                   "HH:mm"
                 );
-                const namen = (
-                  b.vrije_koppel_namen?.length
-                    ? b.vrije_koppel_namen
-                    : b.koppel_naam
-                      ? [b.koppel_naam]
-                      : []
-                ).filter(Boolean);
-                const extra = Math.max(0, namen.length - 1);
                 const detail =
-                  soort === "installatie"
-                    ? [namen[0], extra > 0 ? `+${extra}` : ""]
-                        .filter(Boolean)
-                        .join(" ")
-                    : b.reistijd_min != null
-                      ? `~${b.reistijd_min} min`
-                      : "";
-                const meta =
-                  soort === "installatie"
-                    ? b.week_vrij != null
-                      ? `${b.week_vrij} vrij`
-                      : b.reistijd_min != null
-                        ? `~${b.reistijd_min} min`
-                        : ""
-                    : !lockBestToPartner
-                      ? b.partner_naam
-                      : "";
+                  b.reistijd_min != null ? `~${b.reistijd_min} min` : "";
+                const meta = !lockBestToPartner ? b.partner_naam : "";
                 return (
                   <button
                     key={b.slot_id}
                     type="button"
                     disabled={disabled}
-                    title={
-                      soort === "installatie"
-                        ? [namen.join(", "), meta].filter(Boolean).join(" · ")
-                        : detail
-                    }
+                    title={detail}
                     onClick={() => pickBest(b)}
                     className={cn(
                       "flex h-9 w-full items-center gap-2 border px-2 text-left",

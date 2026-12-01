@@ -455,6 +455,8 @@ export async function GET(req: NextRequest) {
     }
 
     const beschikbaar = slotsOut.filter((s) => s.beschikbaar);
+    const rangeVan = van;
+    const rangeTot = tot;
 
     function installatieDagenVoorPartner() {
       const geboekt = new Map<string, Set<string>>();
@@ -463,7 +465,7 @@ export async function GET(req: NextRequest) {
         if (excludeProjectId && row.id === excludeProjectId) continue;
         if (!row.installatie_at) continue;
         const dag = dayKeyAmsterdam(new Date(row.installatie_at as string));
-        if (dag < van || dag > tot) continue;
+        if (dag < rangeVan || dag > rangeTot) continue;
         const kid = (row.installatie_koppel_id as string | null) || "";
         if (kid) {
           const set = geboekt.get(dag) || new Set<string>();
@@ -479,12 +481,12 @@ export async function GET(req: NextRequest) {
         totaal: number;
         koppels: { id: string; naam: string; gepland: boolean }[];
       }[] = [];
-      const [y0, m0, d0] = van.split("-").map(Number);
+      const [y0, m0, d0] = rangeVan.split("-").map(Number);
       const start = new Date(Date.UTC(y0, m0 - 1, d0));
       for (let i = 0; i < 40; i++) {
         const cursor = new Date(start.getTime() + i * 86400000);
         const dag = cursor.toISOString().slice(0, 10);
-        if (dag > tot) break;
+        if (dag > rangeTot) break;
         if (cursor.getUTCDay() === 0 || isNlFeestdag(dag)) continue;
         const ids = geboekt.get(dag) || new Set<string>();
         const koppels = koppelRijen

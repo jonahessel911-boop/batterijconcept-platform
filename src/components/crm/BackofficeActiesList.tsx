@@ -6832,27 +6832,28 @@ export function BackofficeActiesList({
                                   (selectedRow.kind === "schouw_week" &&
                                     selectedWeek))
                             );
+                        const actieId = actie.id;
                         function wisKeuze() {
                           if (installatiePlan) {
                             setInstallatieAtKeuze((p) => {
                               const n = { ...p };
-                              delete n[actie.id];
+                              delete n[actieId];
                               return n;
                             });
                             setKoppelKeuze((p) => {
                               const n = { ...p };
-                              delete n[actie.id];
+                              delete n[actieId];
                               return n;
                             });
                             setKoppelNaamKeuze((p) => {
                               const n = { ...p };
-                              delete n[actie.id];
+                              delete n[actieId];
                               return n;
                             });
                           } else {
                             setSchouwAtKeuze((p) => {
                               const n = { ...p };
-                              delete n[actie.id];
+                              delete n[actieId];
                               return n;
                             });
                           }

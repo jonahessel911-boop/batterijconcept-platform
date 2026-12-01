@@ -178,14 +178,14 @@ function parseUren(raw: unknown): number | null {
 function parseAfspraken(raw: unknown): OpleverInstallatieAfspraak[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((row) => {
+    .map((row): OpleverInstallatieAfspraak | null => {
       const r = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
       const at = String(r.at || "").trim();
       if (!at) return null;
       const monteurNaam = String(r.monteurNaam || "").trim() || null;
       return { at, monteurNaam };
     })
-    .filter((row): row is OpleverInstallatieAfspraak => Boolean(row));
+    .filter((row): row is OpleverInstallatieAfspraak => row != null);
 }
 
 export function parseOpleverFormulierSnapshot(

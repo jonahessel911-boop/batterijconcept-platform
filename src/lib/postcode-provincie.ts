@@ -107,6 +107,29 @@ export function provincieVanPostcode(
   return GEEN_PROVINCIE;
 }
 
+/** Korte provinciecode op het planbord, bijv. GRO, ZH, NH. */
+const PROVINCIE_AFKORTING: Record<NlProvincie, string> = {
+  Groningen: "GRO",
+  "Fryslân": "FR",
+  Drenthe: "DR",
+  Overijssel: "OV",
+  Flevoland: "FL",
+  Gelderland: "GE",
+  Utrecht: "UT",
+  "Noord-Holland": "NH",
+  "Zuid-Holland": "ZH",
+  Zeeland: "ZE",
+  "Noord-Brabant": "NB",
+  Limburg: "LB",
+};
+
+export function provincieAfkorting(
+  provincie: string | null | undefined
+): string | null {
+  if (!provincie || provincie === GEEN_PROVINCIE) return null;
+  return PROVINCIE_AFKORTING[provincie as NlProvincie] ?? null;
+}
+
 const PROVINCIE_SET = new Set<string>(NL_PROVINCIES);
 
 /** Normaliseer monteur-regio's naar bekende NL-provincies. */
