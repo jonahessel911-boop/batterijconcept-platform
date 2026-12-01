@@ -39,6 +39,7 @@ import {
   leadInProvincie,
   maxBelpogingenVoor,
   sortAnnuleringBelQueue,
+  isOpenTerugbelLead,
   sortBelQueue,
   sortBelQueueLaagstePrio,
   sortPrioOmplannenBelQueue,
@@ -437,7 +438,9 @@ export function BelPanel({
       return allBelQueue.filter((l) => leadInProvincie(l, selectedProvincie));
     }
     if (bakMode === "laagste_prio") {
-      return sortBelQueueLaagstePrio(allBelQueue);
+      return sortBelQueueLaagstePrio(
+        allBelQueue.filter((l) => !isOpenTerugbelLead(l, afspraken))
+      );
     }
     return allBelQueue;
   }, [
@@ -446,6 +449,7 @@ export function BelPanel({
     prioOmplannenQueue,
     bakMode,
     selectedProvincie,
+    afspraken,
   ]);
 
   /** Viewer: Bekijk-als, anders ingelogde medewerker (defaultAdviseurId). */
@@ -673,6 +677,32 @@ export function BelPanel({
       if (lead) {
         const held = currentIdRef.current;
         if (held && held !== lead.id && !opts?.forceNew) {
+          return;
+        }
+        const bakNow =
+          opts?.bak ??
+          bakFilterRef.current.mode ??
+          bakModeRef.current;
+        // Nieuwe-bellersbak mag nooit een terugbel-lead openen
+        if (
+          bakNow === "laagste_prio" &&
+          isOpenTerugbelLead(lead, afspraken)
+        ) {
+          const skips = [...(opts?.skipIds || []), lead.id];
+          if (skips.length <= 12) {
+            await releaseClaim(lead.id);
+            if (gen !== claimGenRef.current) return;
+            await claimNext(lead.id, {
+              ...opts,
+              forceNew: true,
+              bak: "laagste_prio",
+              skipIds: skips,
+            });
+            return;
+          }
+          setClaimedLead(null);
+          setCurrentId(null);
+          setClaimError("Geen geschikte lead zonder terugbelafspraak gevonden.");
           return;
         }
         setClaimedLead(lead);
@@ -1718,6 +1748,7 @@ export function BelPanel({
     queue.length === 0 &&
     (bakMode === "annuleringen" ||
       bakMode === "prio_omplannen" ||
+      bakMode === "laagste_prio" ||
       terugbelDue.length === 0)
   ) {
     const isAnnuleringen = bakMode === "annuleringen";
@@ -1755,11 +1786,18 @@ export function BelPanel({
     );
   }
 
+  /** Terugbels alleen in “echte” belbakken — niet bij nieuwe bellers / herplan-bakken. */
+  const showTerugbelBanner =
+    bakMode !== "laagste_prio" &&
+    bakMode !== "annuleringen" &&
+    bakMode !== "prio_omplannen" &&
+    terugbelDue.length > 0;
+
   const terugbelBanner =
-    terugbelDue.length > 0 ? (
+    showTerugbelBanner ? (
       <div className="border-b border-[#C45A12]/25 bg-[#FFF8F3] px-4 py-2.5 sm:px-5">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-[#C45A12]">
-          Terugbellen ({terugbelDue.length}) — bovenaan tot afgevinkt
+          Terugbellen ({terugbelDue.length}) — vanaf gepland tijdstip
         </p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {terugbelDue.map(({ lead, afspraak, warm }) => {
@@ -1868,7 +1906,7 @@ export function BelPanel({
 
   return (
     <div>
-      {isAnnuleringenBak || isPrioBak ? null : terugbelBanner}
+      {terugbelBanner}
 
       {claimError || claimTakenOver ? (
         <div className="border-b border-[#C45A12]/30 bg-[#FFF6EE] px-4 py-2.5 sm:px-5">
@@ -2101,7 +2139,9 @@ export function BelPanel({
           </div>
         )}
 
-        {currentIsTerugbelDue && currentTerugbelMine && (
+        {bakMode !== "laagste_prio" &&
+        currentIsTerugbelDue &&
+        currentTerugbelMine ? (
           <div className="mt-3 border border-[#C45A12]/30 bg-[#FFF0E6] px-3.5 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[#C45A12]">
               Gepland terugbelmoment ·{" "}
@@ -2113,8 +2153,10 @@ export function BelPanel({
               </p>
             ) : null}
           </div>
-        )}
-        {!currentIsTerugbelDue && current.terugbel_notitie?.trim() && (
+        ) : null}
+        {bakMode !== "laagste_prio" &&
+        !currentIsTerugbelDue &&
+        current.terugbel_notitie?.trim() ? (
           <div className="mt-4 border border-[#C45A12]/30 bg-[#FFF0E6] px-3.5 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[#C45A12]">
               Terugbelnotitie
@@ -2123,7 +2165,7 @@ export function BelPanel({
               {current.terugbel_notitie}
             </p>
           </div>
-        )}
+        ) : null}
         <div className="mt-4 rounded-xl bg-wash px-3.5 py-3">
           <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
             Notitie toevoegen

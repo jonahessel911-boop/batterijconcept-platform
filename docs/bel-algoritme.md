@@ -35,7 +35,9 @@ Binnen de pool sorteert het systeem zo (hoogste laag wint):
 
 **Normale bak** = deze sortering, landelijk, zonder regio-sturing.
 
-**Nieuwe bellers** = zelfde pool en regels, maar **exact omgekeerde** sortering (laagste prio / oudste eerst). Bedoeld voor trainingsbellers.
+**Nieuwe bellers** = zelfde pool en regels, maar **exact omgekeerde** sortering (laagste prio / oudste eerst). Bedoeld voor trainingsbellers. **Geen terugbelchips** in deze bak.
+
+Terugbelafspraken verschijnen (in de andere bakken) pas **vanaf het geplande tijdstip**, niet eerder die dag.
 
 **Provincie-bak** = zelfde sortering als normaal, maar alleen leads in de gekozen provincie (via postcode).
 

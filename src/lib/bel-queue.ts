@@ -205,7 +205,7 @@ export function activeBelAfspraak(
 
 /**
  * Terugbel-afspraak die als chip bovenaan Bellen hoort (niet in de belwachtrij):
- * vanaf de Amsterdam-dag van het geplande moment tot afgevinkt/afgehandeld.
+ * pas vanaf het geplande moment (`start_at`), tot afgevinkt/afgehandeld.
  */
 export function isTerugbelDue(
   afspraak: Afspraak,
@@ -213,7 +213,9 @@ export function isTerugbelDue(
 ): boolean {
   if (!ACTIEVE_AFSPRAAK.has(afspraak.status)) return false;
   if (!isTerugbelSoort(afspraak.soort)) return false;
-  return amsterdamDayKey(afspraak.start_at) <= amsterdamDayKey(now);
+  const start = new Date(afspraak.start_at).getTime();
+  if (Number.isNaN(start)) return false;
+  return start <= now.getTime();
 }
 
 /**
@@ -595,6 +597,19 @@ export function inNormaleBelQueue(
 ): boolean {
   if (isHerplanBelLead(lead)) return false;
   return inBelQueue(lead, appointmentLeadIds);
+}
+
+/**
+ * Lead hoort bij terugbel-flow (niet voor bak Nieuwe bellers):
+ * openstaande terugbel-afspraak en/of terugbellen-flag.
+ */
+export function isOpenTerugbelLead(
+  lead: Pick<Lead, "id" | "terugbellen">,
+  afspraken?: Afspraak[]
+): boolean {
+  if (lead.terugbellen) return true;
+  if (afspraken && activeBelAfspraak(afspraken, lead.id)) return true;
+  return false;
 }
 
 export function inBelQueue(
