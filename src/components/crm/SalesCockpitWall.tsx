@@ -583,7 +583,7 @@ function ActivityTimelineCard({
     .join(" · ");
 
   return (
-    <li className="relative flex w-[11.5rem] shrink-0 flex-col sm:w-[12.5rem]">
+    <li className="relative flex w-[9.75rem] shrink-0 flex-col sm:w-[10.5rem]">
       <p className="mb-1 text-center font-display text-[length:var(--w-label)] font-semibold tabular-nums tracking-tight text-green-deeper">
         {formatTime(event.at)}
       </p>
@@ -1250,15 +1250,15 @@ export function SalesCockpitWall({
         style={{ gap: "var(--w-gap)" }}
       >
         <section
-          className="flex min-h-0 flex-col overflow-hidden"
+          className="grid min-h-0 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(15rem,min(34%,18rem))]"
           style={{ gap: "var(--w-pad-sm)" }}
         >
           <div
-            className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(15rem,min(38%,20rem))]"
+            className="flex min-h-0 flex-col overflow-hidden"
             style={{ gap: "var(--w-pad-sm)" }}
           >
             <div
-              className="flex min-h-0 flex-col overflow-hidden"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
               style={{ gap: "var(--w-pad-sm)" }}
             >
               <div className="flex shrink-0 items-center justify-between gap-3">
@@ -1308,39 +1308,39 @@ export function SalesCockpitWall({
               )}
             </div>
 
-            <CallerLeaderboardRail
-              weekRows={wall.topCallers || []}
-              dayRows={wall.topCallersToday || []}
-              weekLabel={week.label}
-              dayLabel={wall.isToday ? "Vandaag" : wall.ymd}
-            />
+            <Card
+              className="flex shrink-0 flex-col overflow-hidden shadow-sm"
+              style={{ borderRadius: "var(--w-radius)" }}
+            >
+              <div
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-100"
+                style={{
+                  paddingInline: "var(--w-pad)",
+                  paddingBlock: "0.35rem",
+                }}
+              >
+                <div className="min-w-0">
+                  <h3 className="font-display text-[length:var(--w-meta)] font-semibold tracking-tight text-ink">
+                    Live log
+                  </h3>
+                </div>
+                <Badge
+                  tone="neutral"
+                  className="shrink-0 rounded-full text-[length:var(--w-label)]"
+                >
+                  {wall.activity.length}
+                </Badge>
+              </div>
+              <LiveActivityTimeline events={wall.activity} />
+            </Card>
           </div>
 
-          <Card
-            className="flex shrink-0 flex-col overflow-hidden shadow-sm"
-            style={{ borderRadius: "var(--w-radius)" }}
-          >
-            <div
-              className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-100"
-              style={{
-                paddingInline: "var(--w-pad)",
-                paddingBlock: "0.35rem",
-              }}
-            >
-              <div className="min-w-0">
-                <h3 className="font-display text-[length:var(--w-meta)] font-semibold tracking-tight text-ink">
-                  Live log
-                </h3>
-              </div>
-              <Badge
-                tone="neutral"
-                className="shrink-0 rounded-full text-[length:var(--w-label)]"
-              >
-                {wall.activity.length}
-              </Badge>
-            </div>
-            <LiveActivityTimeline events={wall.activity} />
-          </Card>
+          <CallerLeaderboardRail
+            weekRows={wall.topCallers || []}
+            dayRows={wall.topCallersToday || []}
+            weekLabel={week.label}
+            dayLabel={wall.isToday ? "Vandaag" : wall.ymd}
+          />
         </section>
 
         <aside className="flex min-h-0 flex-col overflow-hidden self-stretch">
