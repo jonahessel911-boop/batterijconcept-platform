@@ -78,6 +78,7 @@ import {
   agendaIsInstallatie,
   alleenEigenLeads,
   isBellerRol,
+  isVoorkeursgebiedBeheerder,
   magBekijkAls,
   magTab,
   normalizeRol,
@@ -85,6 +86,7 @@ import {
   telefoonMatch,
   type GebruikerRol,
 } from "@/lib/rollen";
+import { InstellingenPanel } from "./InstellingenPanel";
 import {
   isSimonAgendaVerborgenAdviseur,
   isSimonBeller,
@@ -1561,8 +1563,9 @@ export function CrmShell() {
     },
     adviseurs: {
       title: "Adviseurs",
-      sub:
-        userRol === "backoffice"
+      sub: isVoorkeursgebiedBeheerder(sessionUser?.email)
+        ? "Startadres · voorkeursgebied per adviseur"
+        : userRol === "backoffice"
           ? "Naam · e-mail · telefoon · startadres"
           : "Dekking op de kaart · 1u-rijden straal · leads per maand",
     },
@@ -2150,7 +2153,28 @@ export function CrmShell() {
                 )}
                 {tab === "voice_ai" && <VoiceAiPanel />}
                 {tab === "adviseurs" &&
-                  (userRol === "backoffice" ? (
+                  (isVoorkeursgebiedBeheerder(sessionUser?.email) ? (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                      <div className="shrink-0 border-b border-line px-4 py-3 sm:px-5">
+                        <h1 className="font-display text-[1.4rem] font-semibold tracking-tight text-green-deeper sm:text-[1.75rem]">
+                          {titles.adviseurs.title}
+                        </h1>
+                        <p className="mt-0.5 text-sm text-muted">
+                          {titles.adviseurs.sub}
+                        </p>
+                      </div>
+                      <div className="min-h-0 flex-1">
+                        <InstellingenPanel
+                          onAdviseursChange={loadAdviseurs}
+                          teamOnly
+                          hideListTabs
+                          hideTeamRolFilter
+                          forcedTeamRol="adviseur"
+                          voorkeursgebiedOnly
+                        />
+                      </div>
+                    </div>
+                  ) : userRol === "backoffice" ? (
                     <AdviseursContactLijst adviseurs={adviseurs} />
                   ) : (
                     <AdviseursKaartPanel />

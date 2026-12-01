@@ -7,10 +7,6 @@ import { isRikNaam } from "@/lib/ops-namen";
 import { normalizeRol } from "@/lib/rollen";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const SALES_COCKPIT_EXTRA_EMAILS = new Set([
-  "tarik@batterijconcept.nl",
-]);
-
 function magSalesCockpitAccess(opts: {
   rol: string;
   email?: string | null;
@@ -20,8 +16,7 @@ function magSalesCockpitAccess(opts: {
   if (isAdminEmail(opts.email)) return true;
   if (isAdminAdviseur({ naam: opts.naam || "", email: opts.email })) return true;
   if (isRikNaam(opts.naam)) return true;
-  const email = opts.email?.trim().toLowerCase();
-  return Boolean(email && SALES_COCKPIT_EXTRA_EMAILS.has(email));
+  return false;
 }
 
 export async function requireSalesCockpitAdmin(): Promise<

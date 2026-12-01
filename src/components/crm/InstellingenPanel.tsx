@@ -130,6 +130,8 @@ export function InstellingenPanel({
   forcedTeamRol,
   /** UI-tekst “Monteur” i.p.v. “Installatiepartner” (legacy). */
   monteurLabel = false,
+  /** Alleen startadres + voorkeursgebied bewerken (bijv. Tarik). */
+  voorkeursgebiedOnly = false,
 }: {
   onAdviseursChange?: () => void;
   teamOnly?: boolean;
@@ -139,6 +141,7 @@ export function InstellingenPanel({
   forcedTeamRol?: "all" | TeamRol;
   /** @deprecated altijd Installatiepartner */
   monteurLabel?: boolean;
+  voorkeursgebiedOnly?: boolean;
 }) {
   const { session } = useCrmSession();
   const searchParams = useSearchParams();
@@ -267,6 +270,15 @@ export function InstellingenPanel({
     setLoading(true);
     setError(null);
     try {
+      if (voorkeursgebiedOnly) {
+        const aRes = await fetch("/api/adviseurs?include_inactive=1");
+        const aData = await aRes.json();
+        if (!aRes.ok) throw new Error(aData.error || "Medewerkers laden mislukt");
+        setAdviseurs(aData.adviseurs || []);
+        setPartners([]);
+        setWfOperators([]);
+        return;
+      }
       const [aRes, pRes, wRes] = await Promise.all([
         fetch("/api/adviseurs?include_inactive=1"),
         fetch("/api/installatie-partners?include_inactive=1"),
@@ -287,7 +299,7 @@ export function InstellingenPanel({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [voorkeursgebiedOnly]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => void load());
@@ -667,6 +679,31 @@ export function InstellingenPanel({
     setError(null);
     setOkMsg(null);
     try {
+      if (voorkeursgebiedOnly) {
+        const patch: Record<string, unknown> = {
+          id: selectedAdviseur.id,
+          start_adres: draft.start_adres?.toString().trim() || null,
+          start_vanaf_huis_maandag: draft.start_vanaf_huis_maandag === true,
+          voorkeur_straal_min: clampVoorkeurStraalMin(
+            draft.voorkeur_straal_min ?? DEFAULT_VOORKEUR_STRAAL_MIN
+          ),
+          voorkeur_extra_provincies: normalizeExtraProvincies(
+            draft.voorkeur_extra_provincies
+          ),
+        };
+        const res = await fetch("/api/adviseurs", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Bijwerken mislukt");
+        setOkMsg("Opgeslagen.");
+        await load();
+        onAdviseursChange?.();
+        if (data.adviseur) openMedewerker(data.adviseur as Adviseur);
+        return;
+      }
       const patch: Record<string, unknown> = {
         id: selectedAdviseur.id,
         naam: (draft.naam || "").trim(),
@@ -1102,6 +1139,188 @@ export function InstellingenPanel({
           }`;
 
   // ── Detail view ──────────────────────────────────────────────────────────
+  if (selectedAdviseur && draft && voorkeursgebiedOnly) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-white">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="border-b border-line px-4 py-2.5 sm:px-5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button
+                type="button"
+                onClick={closeDetail}
+                className="text-xs font-semibold text-green hover:underline"
+              >
+                ← Overzicht
+              </button>
+              <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
+              <h2 className="font-display text-lg font-semibold text-ink">
+                {selectedAdviseur.naam}
+              </h2>
+            </div>
+          </div>
+
+          {(error || okMsg) && (
+            <div className="space-y-2 border-b border-line px-4 py-2 sm:px-5">
+              {error && (
+                <p className="rounded-md border border-[#C45A12]/30 bg-[#FFF0E6] px-3 py-2 text-xs text-[#C45A12]">
+                  {error}
+                </p>
+              )}
+              {okMsg && (
+                <p className="rounded-md border border-green/30 bg-green-soft px-3 py-2 text-xs text-green-dark">
+                  {okMsg}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5">
+            <div className="sm:col-span-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                Startadres
+              </p>
+              <div className="mt-1">
+                <StartAdresPostcodeField
+                  value={draft.start_adres || ""}
+                  onChange={(next) =>
+                    setDraft((d) => ({ ...d, start_adres: next }))
+                  }
+                  inputClassName={inputCls.replace(/^mt-1 /, "")}
+                />
+              </div>
+              <label className="mt-2 flex items-start gap-2 text-[12px] text-ink">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-line"
+                  checked={draft.start_vanaf_huis_maandag === true}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      start_vanaf_huis_maandag: e.target.checked,
+                    }))
+                  }
+                />
+                <span>
+                  <span className="font-medium">Altijd vanaf huisadres</span>
+                  <span className="block text-[11px] text-muted">
+                    Ook op maandag vanaf dit startadres (niet vanaf Daltonlaan);
+                    maandag 10:00 is dan open.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="sm:col-span-2 rounded-lg border border-line bg-wash/40 px-3 py-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                Voorkeursgebied (bel / onderbezetting)
+              </p>
+              <p className="mt-1 text-[11px] text-muted">
+                Standaard ≈ 1 uur rijden rond startadres
+                {homeProvincieFromStartAdres(draft.start_adres)
+                  ? ` (${homeProvincieFromStartAdres(draft.start_adres)})`
+                  : ""}
+                . Extra provincies kun je hieronder toevoegen.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-[12px] font-medium text-ink">
+                  Max. straal
+                </span>
+                {VOORKEUR_STRAAL_KEUZES.map((m) => {
+                  const active =
+                    clampVoorkeurStraalMin(draft.voorkeur_straal_min) === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        setDraft((d) =>
+                          d ? { ...d, voorkeur_straal_min: m } : d
+                        )
+                      }
+                      className={
+                        active
+                          ? "h-8 border border-green bg-green-soft px-2.5 text-[12px] font-semibold text-green-dark"
+                          : "h-8 border border-line bg-white px-2.5 text-[12px] font-medium text-ink hover:bg-wash"
+                      }
+                    >
+                      {m} min
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3">
+                <p className="text-[12px] font-medium text-ink">
+                  Extra provincies
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {NL_PROVINCIES.map((p) => {
+                    const extras = normalizeExtraProvincies(
+                      draft.voorkeur_extra_provincies
+                    );
+                    const on = extras.includes(p);
+                    const home = homeProvincieFromStartAdres(draft.start_adres);
+                    const isHome = home === p;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        disabled={isHome}
+                        title={
+                          isHome
+                            ? "Home-provincie via startadres (altijd mee)"
+                            : undefined
+                        }
+                        onClick={() =>
+                          setDraft((d) => {
+                            if (!d) return d;
+                            const cur = normalizeExtraProvincies(
+                              d.voorkeur_extra_provincies
+                            );
+                            const next = on
+                              ? cur.filter((x) => x !== p)
+                              : [...cur, p];
+                            return {
+                              ...d,
+                              voorkeur_extra_provincies: next,
+                            };
+                          })
+                        }
+                        className={
+                          isHome || on
+                            ? "rounded-full border border-green/40 bg-green-soft px-2.5 py-1 text-[11px] font-semibold text-green-dark disabled:opacity-70"
+                            : "rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-wash"
+                        }
+                      >
+                        {p}
+                        {isHome ? " · home" : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="shrink-0 border-t border-line bg-white px-4 py-2.5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted">
+              Pas actief na <strong className="text-ink">Opslaan</strong>
+            </p>
+            <button
+              type="button"
+              disabled={detailSaving}
+              onClick={() => void saveMedewerker()}
+              className="bg-green px-5 py-2 text-sm font-semibold text-white hover:bg-green-dark disabled:opacity-60"
+            >
+              {detailSaving ? "Opslaan…" : "Opslaan"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (selectedAdviseur && draft) {
     const rol = normalizeRol(draft.rol) as TeamRol;
     const sales = isSalesRol(draft.rol);
@@ -2743,29 +2962,31 @@ export function InstellingenPanel({
             ) : null}
             <p className="text-xs text-muted">{countLabel}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              resetAddForm(
-                teamRolFilter !== "all" ? teamRolFilter : undefined
-              );
-              setAddOpen(true);
-              setError(null);
-            }}
-            className={
-              embedded
-                ? "shrink-0 rounded-lg bg-green px-3 py-2 text-sm font-semibold text-white hover:bg-green-dark"
-                : "bg-orange px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#e0651c]"
-            }
-          >
-            {activeFilter === "medewerkers"
-              ? teamRolFilter !== "all"
-                ? `+ ${gebruikerRolLabel[teamRolFilter]}`
-                : "+ Nieuw"
-              : activeFilter === "warmtefonds"
-                ? "+ Warmtefondspartner"
-                : `+ ${partnerWoord}`}
-          </button>
+          {!voorkeursgebiedOnly ? (
+            <button
+              type="button"
+              onClick={() => {
+                resetAddForm(
+                  teamRolFilter !== "all" ? teamRolFilter : undefined
+                );
+                setAddOpen(true);
+                setError(null);
+              }}
+              className={
+                embedded
+                  ? "shrink-0 rounded-lg bg-green px-3 py-2 text-sm font-semibold text-white hover:bg-green-dark"
+                  : "bg-orange px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#e0651c]"
+              }
+            >
+              {activeFilter === "medewerkers"
+                ? teamRolFilter !== "all"
+                  ? `+ ${gebruikerRolLabel[teamRolFilter]}`
+                  : "+ Nieuw"
+                : activeFilter === "warmtefonds"
+                  ? "+ Warmtefondspartner"
+                  : `+ ${partnerWoord}`}
+            </button>
+          ) : null}
         </div>
 
         {activeFilter === "medewerkers" && !hideTeamRolFilter ? (

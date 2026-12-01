@@ -20,9 +20,11 @@ import { errMessage } from "@/lib/errors";
 import type { Adviseur } from "@/types/database";
 import {
   GEBRUIKER_ROLLEN,
+  isVoorkeursgebiedBeheerder,
   normalizeRol,
 } from "@/lib/rollen";
 import { COOKIE_NAME, verifySessionToken } from "@/lib/auth-session";
+import { resolveLiveSession } from "@/lib/auth-require-admin";
 import { logRelatieActiviteit } from "@/lib/relatie-activiteit";
 import {
   afblokKey,
@@ -344,6 +346,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Ongeldige JSON" }, { status: 400 });
   }
 
+  {
+    const jar = await cookies();
+    const rawSession = await verifySessionToken(jar.get(COOKIE_NAME)?.value);
+    const liveSession = rawSession
+      ? await resolveLiveSession(rawSession)
+      : null;
+    const actorEmail = liveSession?.email || rawSession?.email || null;
+    if (isVoorkeursgebiedBeheerder(actorEmail)) {
+      return NextResponse.json(
+        { error: "Geen toegang tot deze actie" },
+        { status: 403 }
+      );
+    }
+  }
+
   const naam = body.naam?.trim();
   const email = body.email?.trim().toLowerCase();
   const rol = normalizeRol(body.rol);
@@ -629,7 +646,119 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
+    const jar = await cookies();
+    const rawSession = await verifySessionToken(jar.get(COOKIE_NAME)?.value);
+    const liveSession = rawSession
+      ? await resolveLiveSession(rawSession)
+      : null;
+    const actorEmail = liveSession?.email || rawSession?.email || null;
+    const voorkeursBeheerder = isVoorkeursgebiedBeheerder(actorEmail);
+
     const sb = getSupabaseAdmin();
+
+    if (voorkeursBeheerder) {
+      if (body.resend_invite || typeof body.password === "string") {
+        return NextResponse.json(
+          { error: "Geen toegang tot deze actie" },
+          { status: 403 }
+        );
+      }
+
+      const allowedKeys = new Set([
+        "id",
+        "start_adres",
+        "start_vanaf_huis_maandag",
+        "voorkeur_straal_min",
+        "voorkeur_extra_provincies",
+      ]);
+      const bodyKeys = Object.keys(body).filter(
+        (k) => (body as Record<string, unknown>)[k] !== undefined
+      );
+      if (bodyKeys.some((k) => !allowedKeys.has(k))) {
+        return NextResponse.json(
+          {
+            error:
+              "Je mag alleen startadres en voorkeursgebied van adviseurs wijzigen",
+          },
+          { status: 403 }
+        );
+      }
+
+      const { data: target, error: targetErr } = await sb
+        .from("adviseurs")
+        .select("id, rol")
+        .eq("id", body.id)
+        .maybeSingle();
+      if (targetErr) throw targetErr;
+      if (!target) {
+        return NextResponse.json(
+          { error: "Adviseur niet gevonden" },
+          { status: 404 }
+        );
+      }
+      if (normalizeRol(target.rol) !== "adviseur") {
+        return NextResponse.json(
+          { error: "Alleen sales-adviseurs mogen hier worden bijgewerkt" },
+          { status: 403 }
+        );
+      }
+
+      const patch: Record<string, unknown> = {};
+      if (body.start_adres !== undefined) {
+        patch.start_adres = body.start_adres?.trim() || null;
+      }
+      if (typeof body.start_vanaf_huis_maandag === "boolean") {
+        patch.start_vanaf_huis_maandag = body.start_vanaf_huis_maandag;
+      }
+      if (body.voorkeur_straal_min !== undefined) {
+        const { clampVoorkeurStraalMin } = await import(
+          "@/lib/adviseur-voorkeursgebied"
+        );
+        patch.voorkeur_straal_min = clampVoorkeurStraalMin(
+          body.voorkeur_straal_min
+        );
+      }
+      if (body.voorkeur_extra_provincies !== undefined) {
+        const { normalizeExtraProvincies } = await import(
+          "@/lib/adviseur-voorkeursgebied"
+        );
+        patch.voorkeur_extra_provincies = normalizeExtraProvincies(
+          body.voorkeur_extra_provincies
+        );
+      }
+      if (Object.keys(patch).length === 0) {
+        return NextResponse.json(
+          { error: "Niets om bij te werken" },
+          { status: 400 }
+        );
+      }
+
+      const { data, error } = await sb
+        .from("adviseurs")
+        .update(patch)
+        .eq("id", body.id)
+        .select(ADVISEUR_PUBLIC)
+        .single();
+      if (error || !data) {
+        const msg = error?.message || "Bijwerken mislukt";
+        if (
+          msg.includes("voorkeur_straal_min") ||
+          msg.includes("voorkeur_extra_provincies") ||
+          msg.includes("42703")
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "Voorkeursgebied-kolommen ontbreken. Voer supabase/migrate-adviseur-voorkeursgebied.sql uit in Supabase.",
+              detail: msg,
+            },
+            { status: 503 }
+          );
+        }
+        return NextResponse.json({ error: msg }, { status: 500 });
+      }
+      return NextResponse.json({ adviseur: data });
+    }
 
     if (body.resend_invite) {
       const { data: current, error: fetchErr } = await sb
