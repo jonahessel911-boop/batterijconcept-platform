@@ -4,10 +4,12 @@ import { errMessage } from "@/lib/errors";
 import { sendEmail } from "@/lib/email/postmark";
 import { replyToForLeadAdviseur } from "@/lib/email/adviseur-reply-to";
 import {
-  geenContactPoging1Email,
-  geenContactPoging3Email,
-  herplanGeprobeerdTeBellenEmail,
-} from "@/lib/email/templates";
+  LEAD_GEEN_CONTACT_1_SUBJECT,
+  LEAD_GEEN_CONTACT_3_SUBJECT,
+  leadGeenContact1Email,
+  leadGeenContact3Email,
+} from "@/lib/email/aanmeld-mail";
+import { herplanGeprobeerdTeBellenEmail } from "@/lib/email/templates";
 import { logLeadEvent } from "@/lib/lead-events";
 import {
   MAX_BELPOGINGEN,
@@ -85,11 +87,11 @@ export async function POST(
     } else {
       const isFirst = poging === 1;
       subject = isFirst
-        ? "We hebben je geprobeerd te bereiken — Batterijconcept"
-        : "Heeft u nog interesse in een batterij zonder eigen investering? — Batterijconcept";
+        ? LEAD_GEEN_CONTACT_1_SUBJECT
+        : LEAD_GEEN_CONTACT_3_SUBJECT;
       html = isFirst
-        ? geenContactPoging1Email({ naam })
-        : geenContactPoging3Email({ naam });
+        ? leadGeenContact1Email({ naam })
+        : leadGeenContact3Email({ naam });
       tag = isFirst ? "lead-geen-contact-1" : "lead-geen-contact-3";
       titel = isFirst
         ? "Geen-contact mail #1 verstuurd"

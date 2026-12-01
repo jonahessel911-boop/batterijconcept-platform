@@ -335,19 +335,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Bedankt-mail (niet blokkerend voor response)
+    // Aanmeldmail (niet blokkerend voor de response)
     if (data.email) {
       try {
         const { sendEmail } = await import("@/lib/email/postmark");
-        const { leadThankYouEmail } = await import("@/lib/email/templates");
+        const { LEAD_AANMELD_SUBJECT, leadAanmeldEmail } = await import(
+          "@/lib/email/aanmeld-mail"
+        );
         await sendEmail({
           to: data.email,
-          subject: "Bedankt voor je aanvraag! — Batterijconcept",
-          html: leadThankYouEmail({ naam: data.naam }),
-          tag: "lead-bedankt",
+          subject: LEAD_AANMELD_SUBJECT,
+          html: leadAanmeldEmail({ naam: data.naam }),
+          tag: "lead-aanmeld",
         });
       } catch (mailErr) {
-        console.error("Lead thank-you mail:", mailErr);
+        console.error("Aanmeldmail:", mailErr);
       }
     }
 
