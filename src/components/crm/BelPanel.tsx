@@ -223,8 +223,12 @@ export function BelPanel({
   const [onderbezettingInfo, setOnderbezettingInfo] = useState<{
     inBalans: boolean;
     prioHorizon: "deze_week" | "volgende_week" | "balans";
-    avgVulPct: number | null;
-    tekort: OnderbezettingTekortRow[];
+    dezeInBalans: boolean;
+    volgendeInBalans: boolean;
+    avgDezeWeek: number | null;
+    avgVolgendeWeek: number | null;
+    tekortDezeWeek: OnderbezettingTekortRow[];
+    tekortVolgendeWeek: OnderbezettingTekortRow[];
   } | null>(null);
   /** Sync bron voor claim-requests (voorkomt stale state / race). */
   const bakFilterRef = useRef<{
@@ -626,10 +630,19 @@ export function BelPanel({
             data.prioHorizon === "balans"
               ? data.prioHorizon
               : "balans",
-          avgVulPct:
-            typeof data.avgVulPct === "number" ? data.avgVulPct : null,
-          tekort: Array.isArray(data.tekort)
-            ? (data.tekort as OnderbezettingTekortRow[])
+          dezeInBalans: Boolean(data.dezeInBalans),
+          volgendeInBalans: Boolean(data.volgendeInBalans),
+          avgDezeWeek:
+            typeof data.avgDezeWeek === "number" ? data.avgDezeWeek : null,
+          avgVolgendeWeek:
+            typeof data.avgVolgendeWeek === "number"
+              ? data.avgVolgendeWeek
+              : null,
+          tekortDezeWeek: Array.isArray(data.tekortDezeWeek)
+            ? (data.tekortDezeWeek as OnderbezettingTekortRow[])
+            : [],
+          tekortVolgendeWeek: Array.isArray(data.tekortVolgendeWeek)
+            ? (data.tekortVolgendeWeek as OnderbezettingTekortRow[])
             : [],
         });
       } catch {
@@ -2033,48 +2046,78 @@ export function BelPanel({
         </div>
         <div className="flex min-w-0 flex-wrap items-start justify-end gap-3 sm:gap-4">
           {bakMode === "onderbezetting" ? (
-            <div className="min-w-0 max-w-[16rem] text-right sm:max-w-[18rem]">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-                Meeste tekort
-                {onderbezettingInfo?.prioHorizon === "volgende_week"
-                  ? " · volgende week"
-                  : onderbezettingInfo?.prioHorizon === "deze_week"
-                    ? " · deze week"
-                    : ""}
-              </p>
-              {onderbezettingInfo == null ? (
-                <p className="mt-0.5 text-[11px] text-muted">Laden…</p>
-              ) : onderbezettingInfo.inBalans ||
-                onderbezettingInfo.tekort.length === 0 ? (
-                <p className="mt-0.5 text-[11px] text-muted">
-                  Agenda’s in balans
-                  {onderbezettingInfo.avgVulPct != null
-                    ? ` · gem. ${onderbezettingInfo.avgVulPct}%`
-                    : ""}
-                </p>
-              ) : (
-                <ul className="mt-0.5 space-y-0.5">
-                  {onderbezettingInfo.tekort.slice(0, 5).map((a) => (
-                    <li
-                      key={a.id}
-                      className="truncate text-[11px] leading-snug text-ink"
-                      title={
-                        a.voorkeurProvincies?.length
-                          ? a.voorkeurProvincies.join(", ")
-                          : undefined
-                      }
-                    >
-                      <span className="font-semibold">{a.naam}</span>
-                      <span className="text-muted">
-                        {" "}
-                        · {a.vulPct != null ? `${a.vulPct}%` : "—"}
-                        {a.vrij > 0 ? ` · ${a.vrij} vrij` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            onderbezettingInfo == null ? (
+              <p className="text-[11px] text-muted">Tekorten laden…</p>
+            ) : (
+              <div className="flex min-w-0 flex-wrap items-start justify-end gap-3 sm:gap-5">
+                {(
+                  [
+                    {
+                      key: "deze_week" as const,
+                      label: "Deze week",
+                      rows: onderbezettingInfo.tekortDezeWeek,
+                      inBalans: onderbezettingInfo.dezeInBalans,
+                      avg: onderbezettingInfo.avgDezeWeek,
+                      active:
+                        onderbezettingInfo.prioHorizon === "deze_week",
+                    },
+                    {
+                      key: "volgende_week" as const,
+                      label: "Volgende week",
+                      rows: onderbezettingInfo.tekortVolgendeWeek,
+                      inBalans: onderbezettingInfo.volgendeInBalans,
+                      avg: onderbezettingInfo.avgVolgendeWeek,
+                      active:
+                        onderbezettingInfo.prioHorizon === "volgende_week",
+                    },
+                  ] as const
+                ).map((col) => (
+                  <div
+                    key={col.key}
+                    className={[
+                      "min-w-0 max-w-[12.5rem] text-right sm:max-w-[14rem]",
+                      col.active ? "" : "opacity-70",
+                    ].join(" ")}
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                      {col.label}
+                      {col.active ? (
+                        <span className="ml-1 normal-case tracking-normal text-green-dark">
+                          · stuurt bak
+                        </span>
+                      ) : null}
+                    </p>
+                    {col.inBalans || col.rows.length === 0 ? (
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        In balans
+                        {col.avg != null ? ` · gem. ${col.avg}%` : ""}
+                      </p>
+                    ) : (
+                      <ul className="mt-0.5 space-y-0.5">
+                        {col.rows.slice(0, 4).map((a) => (
+                          <li
+                            key={a.id}
+                            className="truncate text-[11px] leading-snug text-ink"
+                            title={
+                              a.voorkeurProvincies?.length
+                                ? a.voorkeurProvincies.join(", ")
+                                : undefined
+                            }
+                          >
+                            <span className="font-semibold">{a.naam}</span>
+                            <span className="text-muted">
+                              {" "}
+                              · {a.vulPct != null ? `${a.vulPct}%` : "—"}
+                              {a.vrij > 0 ? ` · ${a.vrij} vrij` : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )
           ) : null}
           <button
             type="button"
