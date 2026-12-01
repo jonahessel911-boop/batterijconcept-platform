@@ -81,9 +81,14 @@ export function isUitgeslotenVanSalesCommissie(person: {
   return normalizeRol(person.rol) !== "adviseur";
 }
 
+/** Extra accounts met salescockpit-toegang (naast rol admin). */
+const SALES_COCKPIT_EXTRA_EMAILS = new Set([
+  "tarik@batterijconcept.nl",
+]);
+
 /**
- * Accounts die alleen adviseurs + voorkeursgebied/startadres mogen beheren.
- * Geen andere tabs, geen overige velden.
+ * Mag op de Adviseurs-tab startadres + voorkeursgebied van sales-adviseurs
+ * bewerken (zonder overige accountvelden). Normale rol-tabs blijven gelden.
  */
 const VOORKEURSGEBIED_BEHEERDER_EMAILS = new Set([
   "tarik@batterijconcept.nl",
@@ -101,9 +106,6 @@ export function tabsVoorRol(
   rol: GebruikerRol,
   opts?: { email?: string | null }
 ): CrmTab[] {
-  if (isVoorkeursgebiedBeheerder(opts?.email)) {
-    return ["adviseurs"];
-  }
   let tabs: CrmTab[];
   switch (rol) {
     case "adviseur":
@@ -198,6 +200,19 @@ export function tabsVoorRol(
       rol === "admin")
   ) {
     tabs = ["today", ...tabs.filter((t) => t !== "today")];
+  }
+  // Salescockpit: admin + expliciete extra accounts (o.a. Tarik/Rik)
+  const email = opts?.email?.trim().toLowerCase();
+  if (
+    email &&
+    SALES_COCKPIT_EXTRA_EMAILS.has(email) &&
+    !tabs.includes("sales_cockpit")
+  ) {
+    const idx = tabs.indexOf("rapportage");
+    tabs =
+      idx >= 0
+        ? [...tabs.slice(0, idx), "sales_cockpit", ...tabs.slice(idx)]
+        : [...tabs, "sales_cockpit"];
   }
   return tabs;
 }
