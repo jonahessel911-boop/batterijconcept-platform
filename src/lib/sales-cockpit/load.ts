@@ -7,12 +7,14 @@ import {
 } from "@/lib/admin-adviseur";
 import { normalizeProjectStatus } from "@/lib/labels";
 import {
-  buildBelConversie,
   type BelConversieAfspraak,
   type BelConversieLead,
 } from "@/lib/bel-conversie";
+import { buildBelMetricsForRange } from "@/lib/bel-rapportage";
 import { AMSTERDAM_TZ, formatEuro } from "@/lib/format";
-import { isAgendaAdviseur } from "@/lib/rollen";
+import { safeDiv } from "@/lib/management-dashboard/periods";
+import { isAgendaAdviseur, normalizeRol } from "@/lib/rollen";
+import { buildBelLeaderboard } from "@/lib/sales-cockpit/bel-rapportage";
 import {
   isBeforeStartdatum,
   isSlotGeblokkeerd,
@@ -59,6 +61,7 @@ import {
   type WallActivityEvent,
   type WallActivityKind,
   type WallClaimRow,
+  type WallTopCaller,
 } from "@/lib/sales-cockpit/wallboard";
 import {
   addYmd,
@@ -603,12 +606,32 @@ async function loadWallActivity(
 }
 
 /**
- * Week-belconversie voor de live wall —zelfde definitie als rapportage
- * Bel-conversie: L→A = nonNieuwIngepland / nonNieuwGebeld (Lead to appointment).
+ * Week-belconversie + beller-leaderboard voor de live wall.
+ * Zelfde brondefinitie als bel-rapportage (gebeld / bereikt / bruto ingepland).
  */
+function toWallCallerLeaderboard(
+  board: ReturnType<typeof buildBelLeaderboard>
+): WallTopCaller[] {
+  return board
+    .filter(
+      (row) =>
+        row.id !== "__onbekend__" && (row.gebeld > 0 || row.ingepland > 0)
+    )
+    .map((row, i) => ({
+      id: row.id,
+      naam: row.naam,
+      rank: i + 1,
+      gebeld: row.gebeld,
+      bereikt: row.bereikt,
+      ingepland: row.ingepland,
+      convBereiktIngepland: row.convBereiktIngepland,
+    }));
+}
+
 async function loadWeekBelWallKpis(
   sb: SupabaseClient,
   week: DateRange,
+  dayYmd: string,
   appointments: RawAppt[],
   advisors: {
     id: string;
@@ -617,7 +640,13 @@ async function loadWeekBelWallKpis(
     actief: boolean;
     email: string | null;
   }[]
-): Promise<{ gebeld: number; belIngepland: number; belConversiePct: number | null }> {
+): Promise<{
+  bereikt: number;
+  belIngepland: number;
+  belConversiePct: number | null;
+  leaderboard: WallTopCaller[];
+  dayLeaderboard: WallTopCaller[];
+}> {
   const { start } = amsDayBounds(week.from);
   const { end } = amsDayBounds(week.to);
   // Zelfde ±12u padding als /api/rapportage/bel-conversie
@@ -682,7 +711,13 @@ async function loadWeekBelWallKpis(
           fbErr.code === "42703" ||
           (fbErr.message || "").includes("laatst_gebeld_at")
         ) {
-          return { gebeld: 0, belIngepland: 0, belConversiePct: null };
+          return {
+            bereikt: 0,
+            belIngepland: 0,
+            belConversiePct: null,
+            leaderboard: [],
+            dayLeaderboard: [],
+          };
         }
         throw new Error(fbErr.message);
       }
@@ -728,27 +763,41 @@ async function loadWeekBelWallKpis(
     await ingestLeadRows((data || []) as Record<string, unknown>[]);
   }
 
-  const result = buildBelConversie({
-    dateYmd: week.to,
-    rangeStartYmd: week.from,
-    periodLabel: "Deze week",
-    period: "custom_week",
-    periodDays:
-      Math.max(
-        1,
-        Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1
-      ),
-    leads: [...leadsById.values()],
+  const leads = [...leadsById.values()];
+
+  // Live wall: alleen echte bellers (geen backoffice / overige rollen / Onbekend).
+  const onlyBellers = advisors.filter(
+    (a) => a.actief !== false && normalizeRol(a.rol) === "beller"
+  );
+  const belInput = {
+    leads,
     afspraken,
     huisbezoekHistorie: afspraken,
-    adviseurs: advisors,
-  });
+    adviseurs: onlyBellers,
+  };
+  const leaderboard = toWallCallerLeaderboard(
+    buildBelLeaderboard({ from: week.from, to: week.to }, belInput)
+  );
+  const dayLeaderboard = toWallCallerLeaderboard(
+    buildBelLeaderboard({ from: dayYmd, to: dayYmd }, belInput)
+  );
 
-  // Zelfde KPI als Bel-conversie rapportage: “Lead to appointment”
+  const weekMetrics = buildBelMetricsForRange({
+    startYmd: week.from,
+    endYmd: week.to,
+    ...belInput,
+  });
+  const bereikt = weekMetrics.ingepland + weekMetrics.geenInteresse;
+  const belIngepland = weekMetrics.ingepland;
+  const ratio = safeDiv(belIngepland, bereikt);
+
+  // Zelfde KPI als bel-rapportage: bereikt → afspraak
   return {
-    gebeld: result.totals.nonNieuwGebeld,
-    belIngepland: result.totals.nonNieuwIngepland,
-    belConversiePct: result.totals.nonNieuwLeadToAppt,
+    bereikt,
+    belIngepland,
+    belConversiePct: ratio == null ? null : round2(ratio * 100),
+    leaderboard,
+    dayLeaderboard,
   };
 }
 
@@ -1600,12 +1649,15 @@ export async function buildSalesCockpitReport(
   const weekBel = await loadWeekBelWallKpis(
     sb,
     selectedWeek,
+    dayYmd,
     appointments,
     advisors
   ).catch(() => ({
-    gebeld: 0,
+    bereikt: 0,
     belIngepland: 0,
     belConversiePct: null as number | null,
+    leaderboard: [] as WallTopCaller[],
+    dayLeaderboard: [] as WallTopCaller[],
   }));
   const leadsToday = await loadLeadsCreatedOnDay(sb, dayYmd).catch((err) => {
     console.warn("wall leads today:", err);
@@ -1642,8 +1694,10 @@ export async function buildSalesCockpitReport(
     leadMetaById,
     week: weekOverview,
     weekLeaderboard,
+    weekCallerLeaderboard: weekBel.leaderboard,
+    dayCallerLeaderboard: weekBel.dayLeaderboard,
     belConversiePct: weekBel.belConversiePct,
-    gebeld: weekBel.gebeld,
+    bereikt: weekBel.bereikt,
     belIngepland: weekBel.belIngepland,
     leadsToday,
     activity: wallActivity,

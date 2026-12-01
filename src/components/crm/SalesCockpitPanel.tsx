@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CalendarPlus,
   ClipboardCheck,
   Clock,
   FileText,
@@ -74,7 +75,12 @@ import {
 import { cn } from "@/lib/cn";
 import { SalesCockpitWall } from "@/components/crm/SalesCockpitWall";
 import { BelRapportageSection } from "@/components/crm/sales-cockpit/BelRapportageSection";
-import { MONEY_SOUNDS } from "@/components/crm/SaleCelebrationOverlay";
+import {
+  BEL_SCHEDULED_SOUND,
+  BEL_SCHEDULED_VOLUME,
+  MONEY_SOUNDS,
+} from "@/components/crm/SaleCelebrationOverlay";
+import { normalizeRol } from "@/lib/rollen";
 
 type AdvisorOption = {
   id: string;
@@ -2292,6 +2298,13 @@ type AfboekMomentEvent = {
   uitkomstLabel: string;
 };
 
+type BelIngeplandMomentEvent = {
+  id: string;
+  bellerNaam: string;
+  leadLabel: string;
+  soortLabel: string;
+};
+
 const DAY_POLL_MS = 8_000;
 const TOAST_MS = 4_500;
 const SIGNED_CELEBRATION_MS = 6_500;
@@ -2300,6 +2313,17 @@ const OFFER_MOMENT_MS = 7_500;
 const AFBOEK_MOMENT_MS = 4_500;
 /** Fallback als autoplay geblokkeerd is of ended-event uitblijft. */
 const OFFER_SIGNED_FALLBACK_MS = 20_000;
+/** Bel-ingepland: overlay tot sound klaar is, met korte fallback. */
+const BEL_INGEPLAND_FALLBACK_MS = 8_000;
+
+function belSoortLabel(soort: string): string {
+  const s = (soort || "").trim();
+  if (s === "nieuw") return "Nieuw huisbezoek";
+  if (s === "vervolg_fysiek") return "Vervolg locatie";
+  if (s === "vervolg_tel") return "Vervolg telefonisch";
+  if (s === "vervolg_punt") return "Vervolg punt";
+  return s || "Huisbezoek";
+}
 
 function afboekUitkomstFromTitel(titel: string): string {
   const sep = titel.indexOf("·");
@@ -2558,6 +2582,61 @@ function AfboekMomentOverlay({
   );
 }
 
+/** Kortere fullscreen melding wanneer een beller een afspraak inplant. */
+function BelIngeplandMomentOverlay({
+  event,
+  onClose,
+}: {
+  event: BelIngeplandMomentEvent;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[88] flex items-center justify-center">
+      <style>{`
+        @keyframes bel-ingepland-pop {
+          0% { opacity: 0; transform: scale(0.45) translateY(28px); filter: blur(10px); }
+          60% { opacity: 1; transform: scale(1.06) translateY(0); filter: blur(0); }
+          100% { opacity: 1; transform: scale(1); filter: blur(0); }
+        }
+        @keyframes bel-ingepland-flash {
+          0% { opacity: 0.55; }
+          100% { opacity: 0; }
+        }
+        .bel-ingepland-pop { animation: bel-ingepland-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) both; }
+        .bel-ingepland-pop-delay { animation: bel-ingepland-pop 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both; }
+        .bel-ingepland-flash { animation: bel-ingepland-flash 0.45s ease-out forwards; }
+      `}</style>
+      <div className="absolute inset-0 bg-gradient-to-b from-sky-950/80 via-black/55 to-black/80" />
+      <div className="bel-ingepland-flash pointer-events-none absolute inset-0 bg-white" />
+      <CockpitConfettiBurst />
+      <div className="relative mx-4 max-w-[92vw] text-center">
+        <p className="bel-ingepland-pop text-[clamp(0.75rem,1.8vw,0.95rem)] font-black uppercase tracking-[0.36em] text-sky-300">
+          Afspraak ingepland
+        </p>
+        <p className="bel-ingepland-pop-delay mt-3 font-display text-[clamp(2.2rem,9vw,5rem)] font-black leading-[0.95] tracking-tight text-white">
+          {event.bellerNaam}
+        </p>
+        <p className="bel-ingepland-pop-delay mt-4 inline-flex items-center gap-2 rounded-full bg-sky-500/20 px-4 py-2 text-[clamp(0.85rem,1.6vw,1.05rem)] font-semibold text-sky-100 ring-1 ring-sky-300/45">
+          <CalendarPlus className="size-4" aria-hidden />
+          {event.soortLabel}
+        </p>
+        {event.leadLabel ? (
+          <p className="bel-ingepland-pop-delay mt-3 text-[clamp(0.95rem,2vw,1.25rem)] font-medium text-white/85">
+            {event.leadLabel}
+          </p>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute bottom-5 right-5 z-10 rounded-lg border border-white/30 bg-black/50 px-3 py-2 text-xs font-semibold text-white backdrop-blur hover:bg-black/70"
+      >
+        Sluiten
+      </button>
+    </div>
+  );
+}
+
 /** Fullscreen melding voor offerte aangemaakt/verstuurd op de live wall. */
 function OfferMomentOverlay({
   event,
@@ -2703,6 +2782,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
   const [afboekMoment, setAfboekMoment] = useState<AfboekMomentEvent | null>(
     null
   );
+  const [belIngeplandMoment, setBelIngeplandMoment] =
+    useState<BelIngeplandMomentEvent | null>(null);
 
   const offerLevelsRef = useRef<Map<string, number>>(new Map());
   const offerBootstrappedRef = useRef(false);
@@ -2723,6 +2804,14 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
   const offerMomentGenRef = useRef(0);
   const offerMomentSeenRef = useRef<Set<string>>(new Set());
   const offerMomentBootstrappedRef = useRef(false);
+  const belIngeplandQueueRef = useRef<BelIngeplandMomentEvent[]>([]);
+  const celebratingBelIngeplandRef = useRef(false);
+  const belIngeplandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const belIngeplandGenRef = useRef(0);
+  const belIngeplandSeenRef = useRef<Set<string>>(new Set());
+  const belIngeplandBootstrappedRef = useRef(false);
   const afboekMomentQueueRef = useRef<AfboekMomentEvent[]>([]);
   const celebratingAfboekMomentRef = useRef(false);
   const afboekMomentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -2952,6 +3041,39 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     []
   );
 
+  /** Beursbel — iets zachter dan sale-sound. */
+  const playBelScheduledSound = useCallback(
+    (onComplete: () => void) => {
+      const audio = offerMomentAudioRef.current;
+      if (!audio) {
+        onComplete();
+        return;
+      }
+      if (offerMomentSoundEndedRef.current) {
+        audio.removeEventListener("ended", offerMomentSoundEndedRef.current);
+        offerMomentSoundEndedRef.current = null;
+      }
+      if (audio.getAttribute("src") !== BEL_SCHEDULED_SOUND) {
+        audio.src = BEL_SCHEDULED_SOUND;
+      }
+      audio.currentTime = 0;
+      audio.volume = BEL_SCHEDULED_VOLUME;
+      const onEnded = () => {
+        offerMomentSoundEndedRef.current = null;
+        audio.removeEventListener("ended", onEnded);
+        onComplete();
+      };
+      offerMomentSoundEndedRef.current = onEnded;
+      audio.addEventListener("ended", onEnded);
+      void audio.play().catch(() => {
+        offerMomentSoundEndedRef.current = null;
+        audio.removeEventListener("ended", onEnded);
+        onComplete();
+      });
+    },
+    []
+  );
+
   const dismissAfboekDisplay = useCallback(() => {
     celebratingAfboekMomentRef.current = false;
     if (afboekMomentTimerRef.current) {
@@ -2961,8 +3083,23 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     setAfboekMoment(null);
   }, []);
 
+  const dismissBelIngeplandDisplay = useCallback(() => {
+    celebratingBelIngeplandRef.current = false;
+    belIngeplandGenRef.current += 1;
+    if (belIngeplandTimerRef.current) {
+      clearTimeout(belIngeplandTimerRef.current);
+      belIngeplandTimerRef.current = null;
+    }
+    setBelIngeplandMoment(null);
+  }, []);
+
   const playNextAfboekMoment = useCallback(() => {
-    if (celebratingOfferMomentRef.current) return;
+    if (
+      celebratingOfferMomentRef.current ||
+      celebratingBelIngeplandRef.current
+    ) {
+      return;
+    }
     if (afboekMomentTimerRef.current) {
       clearTimeout(afboekMomentTimerRef.current);
       afboekMomentTimerRef.current = null;
@@ -2980,17 +3117,69 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     }, AFBOEK_MOMENT_MS);
   }, []);
 
+  const playNextBelIngeplandMoment = useCallback(() => {
+    if (celebratingOfferMomentRef.current) return;
+    if (belIngeplandTimerRef.current) {
+      clearTimeout(belIngeplandTimerRef.current);
+      belIngeplandTimerRef.current = null;
+    }
+    stopOfferMomentSound();
+    const gen = ++belIngeplandGenRef.current;
+
+    const next = belIngeplandQueueRef.current.shift();
+    if (!next) {
+      celebratingBelIngeplandRef.current = false;
+      setBelIngeplandMoment(null);
+      playNextAfboekMoment();
+      return;
+    }
+
+    dismissAfboekDisplay();
+    celebratingBelIngeplandRef.current = true;
+    setBelIngeplandMoment(next);
+
+    const advance = () => {
+      if (belIngeplandGenRef.current !== gen) return;
+      playNextBelIngeplandMoment();
+    };
+
+    playBelScheduledSound(advance);
+    belIngeplandTimerRef.current = setTimeout(
+      advance,
+      BEL_INGEPLAND_FALLBACK_MS
+    );
+  }, [
+    dismissAfboekDisplay,
+    playBelScheduledSound,
+    playNextAfboekMoment,
+    stopOfferMomentSound,
+  ]);
+
   const enqueueAfboekMoment = useCallback(
     (event: AfboekMomentEvent) => {
       afboekMomentQueueRef.current.push(event);
       if (
         !celebratingAfboekMomentRef.current &&
-        !celebratingOfferMomentRef.current
+        !celebratingOfferMomentRef.current &&
+        !celebratingBelIngeplandRef.current
       ) {
         playNextAfboekMoment();
       }
     },
     [playNextAfboekMoment]
+  );
+
+  const enqueueBelIngeplandMoment = useCallback(
+    (event: BelIngeplandMomentEvent) => {
+      belIngeplandQueueRef.current.push(event);
+      if (
+        !celebratingBelIngeplandRef.current &&
+        !celebratingOfferMomentRef.current
+      ) {
+        playNextBelIngeplandMoment();
+      }
+    },
+    [playNextBelIngeplandMoment]
   );
 
   const dismissAfboekMoment = useCallback(() => {
@@ -3001,6 +3190,16 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     playNextAfboekMoment();
   }, [playNextAfboekMoment]);
 
+  const dismissBelIngeplandMoment = useCallback(() => {
+    belIngeplandGenRef.current += 1;
+    if (belIngeplandTimerRef.current) {
+      clearTimeout(belIngeplandTimerRef.current);
+      belIngeplandTimerRef.current = null;
+    }
+    stopOfferMomentSound();
+    playNextBelIngeplandMoment();
+  }, [playNextBelIngeplandMoment, stopOfferMomentSound]);
+
   const playNextOfferMoment = useCallback(() => {
     if (offerMomentTimerRef.current) clearTimeout(offerMomentTimerRef.current);
     stopOfferMomentSound();
@@ -3010,10 +3209,11 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     if (!next) {
       celebratingOfferMomentRef.current = false;
       setOfferMoment(null);
-      playNextAfboekMoment();
+      playNextBelIngeplandMoment();
       return;
     }
-    // Offerte-overlays gaan voor op afboek-meldingen.
+    // Offerte-overlays gaan voor op bel-ingepland en afboek.
+    dismissBelIngeplandDisplay();
     dismissAfboekDisplay();
     celebratingOfferMomentRef.current = true;
     setOfferMoment(next);
@@ -3036,7 +3236,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     offerMomentTimerRef.current = setTimeout(advance, OFFER_MOMENT_MS);
   }, [
     dismissAfboekDisplay,
-    playNextAfboekMoment,
+    dismissBelIngeplandDisplay,
+    playNextBelIngeplandMoment,
     playSignedSound,
     stopOfferMomentSound,
   ]);
@@ -3229,6 +3430,38 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     [enqueueAfboekMoment, overviewMode]
   );
 
+  /** Live wall: korte celebration wanneer een beller een huisbezoek inplant. */
+  const ingestWallBelIngepland = useCallback(
+    (wall: WallboardOverview | null | undefined) => {
+      if (overviewMode !== "live" || !wall) return;
+      const list = wall.recentScheduled || [];
+      if (!belIngeplandBootstrappedRef.current) {
+        for (const row of list) {
+          belIngeplandSeenRef.current.add(row.id);
+        }
+        belIngeplandBootstrappedRef.current = true;
+        return;
+      }
+      const fresh = list
+        .filter(
+          (row) =>
+            !belIngeplandSeenRef.current.has(row.id) &&
+            normalizeRol(row.plannerRol) === "beller"
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      for (const row of fresh) {
+        belIngeplandSeenRef.current.add(row.id);
+        enqueueBelIngeplandMoment({
+          id: `bel-ingepland-${row.id}`,
+          bellerNaam: row.plannerNaam || "Beller",
+          leadLabel: row.leadNaam || "",
+          soortLabel: belSoortLabel(row.soort),
+        });
+      }
+    },
+    [enqueueBelIngeplandMoment, overviewMode]
+  );
+
   const loadReport = useCallback(
     async (opts?: { silent?: boolean; signal?: AbortSignal }) => {
       const silent = opts?.silent === true;
@@ -3255,6 +3488,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
         }
         if (overviewMode === "live") {
           ingestWallOfferActivity(next.wallboard);
+          ingestWallBelIngepland(next.wallboard);
           ingestWallAfboekActivity(next.wallboard);
         }
         setError(null);
@@ -3278,6 +3512,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
       dayAnchor,
       ingestOfferSignals,
       ingestWallAfboekActivity,
+      ingestWallBelIngepland,
       ingestWallOfferActivity,
       overviewMode,
     ]
@@ -3291,6 +3526,13 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     celebratingOfferMomentRef.current = false;
     if (offerMomentTimerRef.current) clearTimeout(offerMomentTimerRef.current);
     setOfferMoment(null);
+    belIngeplandBootstrappedRef.current = false;
+    belIngeplandSeenRef.current = new Set();
+    belIngeplandQueueRef.current = [];
+    celebratingBelIngeplandRef.current = false;
+    belIngeplandGenRef.current += 1;
+    if (belIngeplandTimerRef.current) clearTimeout(belIngeplandTimerRef.current);
+    setBelIngeplandMoment(null);
     afboekMomentBootstrappedRef.current = false;
     afboekMomentSeenRef.current = new Set();
     afboekMomentQueueRef.current = [];
@@ -3302,6 +3544,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
   useEffect(() => {
     return () => {
       if (offerMomentTimerRef.current) clearTimeout(offerMomentTimerRef.current);
+      if (belIngeplandTimerRef.current) clearTimeout(belIngeplandTimerRef.current);
       if (afboekMomentTimerRef.current) clearTimeout(afboekMomentTimerRef.current);
     };
   }, []);
@@ -3324,9 +3567,11 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     return () => {
       if (signedTimerRef.current) clearTimeout(signedTimerRef.current);
       if (offerMomentTimerRef.current) clearTimeout(offerMomentTimerRef.current);
+      if (belIngeplandTimerRef.current) clearTimeout(belIngeplandTimerRef.current);
       for (const timer of toastTimersRef.current.values()) clearTimeout(timer);
       toastTimersRef.current.clear();
       offerMomentGenRef.current += 1;
+      belIngeplandGenRef.current += 1;
       const audio = offerMomentAudioRef.current;
       if (audio && offerMomentSoundEndedRef.current) {
         audio.removeEventListener("ended", offerMomentSoundEndedRef.current);
@@ -3590,6 +3835,12 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
               className="hidden"
             />
           ))}
+          <audio
+            src={BEL_SCHEDULED_SOUND}
+            preload="auto"
+            aria-hidden
+            className="hidden"
+          />
         </>
       ) : null}
       {overviewMode === "live" && offerMoment ? (
@@ -3598,7 +3849,18 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
           onClose={dismissOfferMoment}
         />
       ) : null}
-      {overviewMode === "live" && !offerMoment && afboekMoment ? (
+      {overviewMode === "live" &&
+      !offerMoment &&
+      belIngeplandMoment ? (
+        <BelIngeplandMomentOverlay
+          event={belIngeplandMoment}
+          onClose={dismissBelIngeplandMoment}
+        />
+      ) : null}
+      {overviewMode === "live" &&
+      !offerMoment &&
+      !belIngeplandMoment &&
+      afboekMoment ? (
         <AfboekMomentOverlay
           event={afboekMoment}
           onClose={dismissAfboekMoment}

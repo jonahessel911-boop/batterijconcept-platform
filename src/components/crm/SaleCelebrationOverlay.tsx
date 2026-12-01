@@ -23,6 +23,10 @@ export const MONEY_SOUNDS = [
   "/sales/money-4.mp3",
 ] as const;
 
+/** Bel-ingepland op de live wall — iets zachter dan sale-sound. */
+export const BEL_SCHEDULED_SOUND = "/sales/stock-exchange-bell.mp3";
+export const BEL_SCHEDULED_VOLUME = 0.7;
+
 function celebrationLabel(kind: SaleCelebrationKind): string {
   if (kind === "netto") return "Netto sale";
   if (kind === "test") return "Test sale";

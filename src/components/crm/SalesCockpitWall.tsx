@@ -51,6 +51,7 @@ import type {
   WallActivityEvent,
   WallActivityKind,
   WallboardOverview,
+  WallTopCaller,
 } from "@/lib/sales-cockpit/wallboard";
 import { cn } from "@/lib/cn";
 
@@ -111,6 +112,11 @@ function formatEuroCompact(amount: number): string {
     })}k`;
   }
   return formatEuro(n);
+}
+
+function pctLabel(value: number | null): string {
+  if (value == null) return "—";
+  return `${value.toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%`;
 }
 
 function soortLabel(soort: string): string {
@@ -678,6 +684,154 @@ function LiveActivityTimeline({ events }: { events: WallActivityEvent[] }) {
   );
 }
 
+function CallerLeaderboardRow({ row }: { row: WallTopCaller }) {
+  return (
+    <div
+      className="flex items-start gap-3"
+      style={{
+        paddingInline: "var(--w-pad)",
+        paddingBlock: "var(--w-pad-sm)",
+      }}
+    >
+      <span
+        className={cn(
+          "mt-1 flex size-7 shrink-0 items-center justify-center rounded-full text-[length:var(--w-label)] font-bold tabular-nums",
+          row.rank === 1 && "bg-amber-100 text-amber-800",
+          row.rank === 2 && "bg-zinc-100 text-zinc-700",
+          row.rank === 3 && "bg-orange-100 text-orange-800",
+          row.rank > 3 && "bg-zinc-50 text-zinc-500"
+        )}
+      >
+        {row.rank}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-3">
+          <p className="min-w-0 truncate pt-0.5 text-[length:var(--w-body)] font-semibold text-ink">
+            {row.naam}
+          </p>
+          <div className="shrink-0 text-right leading-none">
+            <p
+              className={cn(
+                "font-display text-[length:var(--w-kpi)] font-semibold tabular-nums",
+                row.ingepland > 0 ? "text-sky-700" : "text-zinc-300"
+              )}
+            >
+              {row.ingepland}
+            </p>
+            <p className="mt-0.5 text-[length:var(--w-label)] uppercase tracking-wide text-muted">
+              ingepland
+            </p>
+          </div>
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-zinc-50/80 px-2.5 py-2">
+          <div className="min-w-0">
+            <p className="text-[length:var(--w-label)] text-muted">Gebeld</p>
+            <p className="truncate font-semibold tabular-nums text-[length:var(--w-meta)] text-ink">
+              {row.gebeld}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[length:var(--w-label)] text-muted">Bereikt</p>
+            <p className="truncate font-semibold tabular-nums text-[length:var(--w-meta)] text-ink">
+              {row.bereikt}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[length:var(--w-label)] text-muted">Conv.</p>
+            <p className="truncate font-semibold tabular-nums text-[length:var(--w-meta)] text-ink">
+              {pctLabel(row.convBereiktIngepland)}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CallerLeaderboardHalf({
+  label,
+  rows,
+  emptyLabel,
+}: {
+  label: string;
+  rows: WallTopCaller[];
+  emptyLabel: string;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-100"
+        style={{
+          paddingInline: "var(--w-pad)",
+          paddingBlock: "0.35rem",
+        }}
+      >
+        <p className="text-[length:var(--w-label)] font-semibold uppercase tracking-wide text-muted">
+          {label}
+        </p>
+        {rows.length > 0 ? (
+          <Badge
+            tone="info"
+            className="rounded-full text-[length:var(--w-label)]"
+          >
+            {rows.length}
+          </Badge>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <p
+          className="flex flex-1 items-center text-[length:var(--w-meta)] text-muted"
+          style={{ padding: "var(--w-pad)" }}
+        >
+          {emptyLabel}
+        </p>
+      ) : (
+        <ol className="min-h-0 flex-1 overflow-auto">
+          {rows.map((row, i) => (
+            <li key={row.id}>
+              {i > 0 ? <Separator /> : null}
+              <CallerLeaderboardRow row={row} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function CallerLeaderboardRail({
+  weekRows,
+  dayRows,
+  weekLabel,
+  dayLabel,
+}: {
+  weekRows: WallTopCaller[];
+  dayRows: WallTopCaller[];
+  weekLabel: string;
+  dayLabel: string;
+}) {
+  return (
+    <RailSection
+      title="Bellers leaderboard"
+      className="h-full min-h-0"
+    >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <CallerLeaderboardHalf
+          label={`Week · ${weekLabel}`}
+          rows={weekRows}
+          emptyLabel="Nog geen weekresultaten"
+        />
+        <div className="shrink-0 border-t border-zinc-200" aria-hidden />
+        <CallerLeaderboardHalf
+          label={`Dag · ${dayLabel}`}
+          rows={dayRows}
+          emptyLabel="Nog geen dagresultaten"
+        />
+      </div>
+    </RailSection>
+  );
+}
+
 function RailSection({
   title,
   count,
@@ -689,7 +843,7 @@ function RailSection({
 }: {
   title: string;
   count?: number;
-  countTone?: "neutral" | "teal" | "warn";
+  countTone?: "neutral" | "teal" | "warn" | "info";
   subtitle?: string;
   children: ReactNode;
   empty?: boolean;
@@ -791,10 +945,7 @@ export function SalesCockpitWall({
   }
 
   const week = wall.week;
-  const pct = (value: number | null) =>
-    value == null
-      ? "—"
-      : `${value.toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%`;
+  const pct = pctLabel;
 
   return (
     <div
@@ -1064,11 +1215,11 @@ export function SalesCockpitWall({
                 </div>
                 <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-2 gap-2">
                   <WallKpiTile
-                    label="Lead → afspraak"
+                    label="Bereikt → afspraak"
                     value={pct(week.belConversiePct)}
                     hint={
-                      week.gebeld > 0
-                        ? `${week.belIngepland}/${week.gebeld} excl. nieuw`
+                      week.bereikt > 0
+                        ? `${week.belIngepland}/${week.bereikt} bereikt`
                         : "bel-conversie"
                     }
                     accent="orange"
@@ -1102,51 +1253,68 @@ export function SalesCockpitWall({
           className="flex min-h-0 flex-col overflow-hidden"
           style={{ gap: "var(--w-pad-sm)" }}
         >
-          <div className="flex shrink-0 items-center justify-between gap-3">
-            <h3 className="font-display text-[length:var(--w-body)] font-semibold tracking-tight text-green-deeper sm:text-[length:var(--w-title)]">
-              Adviseurs live
-            </h3>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Badge
-                tone="teal"
-                className="rounded-full text-[length:var(--w-label)]"
-              >
-                {wall.advisorsInAppt} bezig
-              </Badge>
-              <Badge
-                tone="neutral"
-                className="rounded-full text-[length:var(--w-label)]"
-              >
-                {openCount} open
-              </Badge>
-            </div>
-          </div>
-
-          {wall.advisors.length === 0 ? (
-            <Card
-              className="flex shrink-0 items-center justify-center border-dashed bg-white/60 py-6 text-[length:var(--w-meta)] text-muted"
-              style={{ borderRadius: "var(--w-radius)" }}
-            >
-              Geen adviseurs met afspraken of deals vandaag
-            </Card>
-          ) : (
+          <div
+            className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(15rem,min(38%,20rem))]"
+            style={{ gap: "var(--w-pad-sm)" }}
+          >
             <div
-              className="grid min-h-0 flex-1 content-start items-start overflow-y-auto"
-              style={{
-                gridTemplateColumns: `repeat(${advisorCols}, minmax(0, 1fr))`,
-                gap: "var(--w-pad-sm)",
-                alignContent: "start",
-              }}
+              className="flex min-h-0 flex-col overflow-hidden"
+              style={{ gap: "var(--w-pad-sm)" }}
             >
-              {wall.advisors.map((row) => (
-                <AdvisorCard
-                  key={row.id}
-                  row={row}
-                  dense={denseAdvisors}
-                />
-              ))}
+              <div className="flex shrink-0 items-center justify-between gap-3">
+                <h3 className="font-display text-[length:var(--w-body)] font-semibold tracking-tight text-green-deeper sm:text-[length:var(--w-title)]">
+                  Adviseurs live
+                </h3>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Badge
+                    tone="teal"
+                    className="rounded-full text-[length:var(--w-label)]"
+                  >
+                    {wall.advisorsInAppt} bezig
+                  </Badge>
+                  <Badge
+                    tone="neutral"
+                    className="rounded-full text-[length:var(--w-label)]"
+                  >
+                    {openCount} open
+                  </Badge>
+                </div>
+              </div>
+
+              {wall.advisors.length === 0 ? (
+                <Card
+                  className="flex shrink-0 items-center justify-center border-dashed bg-white/60 py-6 text-[length:var(--w-meta)] text-muted"
+                  style={{ borderRadius: "var(--w-radius)" }}
+                >
+                  Geen adviseurs met afspraken of deals vandaag
+                </Card>
+              ) : (
+                <div
+                  className="grid min-h-0 flex-1 content-start items-start overflow-y-auto"
+                  style={{
+                    gridTemplateColumns: `repeat(${advisorCols}, minmax(0, 1fr))`,
+                    gap: "var(--w-pad-sm)",
+                    alignContent: "start",
+                  }}
+                >
+                  {wall.advisors.map((row) => (
+                    <AdvisorCard
+                      key={row.id}
+                      row={row}
+                      dense={denseAdvisors}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+
+            <CallerLeaderboardRail
+              weekRows={wall.topCallers || []}
+              dayRows={wall.topCallersToday || []}
+              weekLabel={week.label}
+              dayLabel={wall.isToday ? "Vandaag" : wall.ymd}
+            />
+          </div>
 
           <Card
             className="flex shrink-0 flex-col overflow-hidden shadow-sm"

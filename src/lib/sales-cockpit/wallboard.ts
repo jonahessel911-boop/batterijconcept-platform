@@ -59,13 +59,13 @@ export function isWallCallerVisible(
 export type WallWeekKpis = {
   label: string;
   /**
-   * Belconversie L→A % —zelfde als rapportage Bel-conversie
-   * (“Lead to appointment” = nonNieuwIngepland / nonNieuwGebeld).
+   * Belconversie bereikt → afspraak % —zelfde als bel-rapportage
+   * (ingepland / bereikt, waarbij bereikt = ingepland + geen interesse).
    */
   belConversiePct: number | null;
-  /** Niet-nieuwe leads in de week-funnel (noemer L→A). */
-  gebeld: number;
-  /** Huisbezoeken onder die niet-nieuwe leads (teller L→A). */
+  /** Bereikt in de week (ingepland + geen interesse). */
+  bereikt: number;
+  /** Bruto ingepland huisbezoeken (teller bereikt → afspraak). */
   belIngepland: number;
   /** Unieke nieuwe huisbezoeken met start in de week. */
   nieuwIngepland: number;
@@ -97,6 +97,8 @@ export type WallScheduledAppt = {
   createdAt: string;
   plannerId: string | null;
   plannerNaam: string | null;
+  /** Rol van de planner (voor beller-only celebration). */
+  plannerRol: string | null;
   adviseurId: string | null;
   adviseurNaam: string | null;
 };
@@ -116,6 +118,18 @@ export type WallTopAdvisor = {
   conversionNieuwGelopenSalePct: number | null;
   /** Gelopen afspraken deze week (nieuw + vervolg). */
   gelopen: number;
+};
+
+/** Week-leaderboard bellers (zelfde definitie als bel-rapportage). */
+export type WallTopCaller = {
+  id: string;
+  naam: string;
+  rank: number;
+  gebeld: number;
+  bereikt: number;
+  /** Bruto ingepland (incl. geannuleerd). */
+  ingepland: number;
+  convBereiktIngepland: number | null;
 };
 
 export type WallActivityKind =
@@ -171,6 +185,10 @@ export type WallboardOverview = {
   recentScheduled: WallScheduledAppt[];
   plannersToday: WallPlannerStat[];
   topAdvisors: WallTopAdvisor[];
+  /** Week-leaderboard bellers. */
+  topCallers: WallTopCaller[];
+  /** Dag-leaderboard bellers (vandaag / gekozen dag). */
+  topCallersToday: WallTopCaller[];
   /** Chronologische live-log (nieuwste eerst). */
   activity: WallActivityEvent[];
   week: WallWeekKpis;
@@ -189,14 +207,14 @@ export type WallClaimRow = {
 export function buildWallWeekKpis(input: {
   week: WeekOverview;
   belConversiePct: number | null;
-  gebeld: number;
+  bereikt: number;
   belIngepland: number;
 }): WallWeekKpis {
   const week = input.week;
   return {
     label: week.label,
     belConversiePct: input.belConversiePct,
-    gebeld: input.gebeld,
+    bereikt: input.bereikt,
     belIngepland: input.belIngepland,
     nieuwIngepland: week.ingepland,
     salesConversiePct: week.conversionNieuwGelopenSalePct,
@@ -216,8 +234,10 @@ export function buildWallboard(input: {
   leadMetaById: Map<string, { leadNumber: string; naam: string }>;
   week: WeekOverview;
   weekLeaderboard?: WeekLeaderboardRow[];
+  weekCallerLeaderboard?: WallTopCaller[];
+  dayCallerLeaderboard?: WallTopCaller[];
   belConversiePct?: number | null;
-  gebeld?: number;
+  bereikt?: number;
   belIngepland?: number;
   /** Leads aangemaakt op day.ymd. */
   leadsToday?: number;
@@ -282,6 +302,7 @@ export function buildWallboard(input: {
       createdAt: appt.createdAt,
       plannerId: appt.plannerId,
       plannerNaam: planner?.naam ?? null,
+      plannerRol: planner?.rol ?? null,
       adviseurId: appt.adviseurId,
       adviseurNaam: adviseur?.naam ?? null,
     });
@@ -312,6 +333,19 @@ export function buildWallboard(input: {
     })
   );
 
+  const topCallers: WallTopCaller[] = (input.weekCallerLeaderboard || []).map(
+    (row, i) => ({
+      ...row,
+      rank: i + 1,
+    })
+  );
+  const topCallersToday: WallTopCaller[] = (
+    input.dayCallerLeaderboard || []
+  ).map((row, i) => ({
+    ...row,
+    rank: i + 1,
+  }));
+
   return {
     ymd: day.ymd,
     isToday: day.isToday,
@@ -331,11 +365,13 @@ export function buildWallboard(input: {
     recentScheduled: scheduled.slice(0, 24),
     plannersToday,
     topAdvisors,
+    topCallers,
+    topCallersToday,
     activity: input.activity ?? [],
     week: buildWallWeekKpis({
       week: input.week,
       belConversiePct: input.belConversiePct ?? null,
-      gebeld: input.gebeld ?? 0,
+      bereikt: input.bereikt ?? 0,
       belIngepland: input.belIngepland ?? 0,
     }),
   };
