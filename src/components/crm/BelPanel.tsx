@@ -71,6 +71,15 @@ import {
   type BestSlotOption,
 } from "./BestSlotsOptions";
 
+type OnderbezettingTekortRow = {
+  id: string;
+  naam: string;
+  vulPct: number | null;
+  vrij: number;
+  onderbezet: boolean;
+  voorkeurProvincies: string[];
+};
+
 function PencilIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
     <svg
@@ -211,6 +220,12 @@ export function BelPanel({
   const [bakMode, setBakMode] = useState<BelBakMode | null>(null);
   const [selectedProvincie, setSelectedProvincie] =
     useState<NlProvincie | null>(null);
+  const [onderbezettingInfo, setOnderbezettingInfo] = useState<{
+    inBalans: boolean;
+    prioHorizon: "deze_week" | "volgende_week" | "balans";
+    avgVulPct: number | null;
+    tekort: OnderbezettingTekortRow[];
+  } | null>(null);
   /** Sync bron voor claim-requests (voorkomt stale state / race). */
   const bakFilterRef = useRef<{
     mode: BelBakMode | null;
@@ -589,6 +604,45 @@ export function BelPanel({
   bakModeRef.current = bakMode;
   const claimingRef = useRef(claiming);
   claimingRef.current = claiming;
+
+  useEffect(() => {
+    if (bakMode !== "onderbezetting") {
+      setOnderbezettingInfo(null);
+      return;
+    }
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await fetch("/api/bel/onderbezetting", {
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || cancelled) return;
+        setOnderbezettingInfo({
+          inBalans: Boolean(data.inBalans),
+          prioHorizon:
+            data.prioHorizon === "volgende_week" ||
+            data.prioHorizon === "deze_week" ||
+            data.prioHorizon === "balans"
+              ? data.prioHorizon
+              : "balans",
+          avgVulPct:
+            typeof data.avgVulPct === "number" ? data.avgVulPct : null,
+          tekort: Array.isArray(data.tekort)
+            ? (data.tekort as OnderbezettingTekortRow[])
+            : [],
+        });
+      } catch {
+        if (!cancelled) setOnderbezettingInfo(null);
+      }
+    }
+    void load();
+    const t = window.setInterval(() => void load(), 90_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [bakMode]);
   const callerIdRef = useRef(callerId);
   callerIdRef.current = callerId;
   const onLeadUpdatedRef = useRef(onLeadUpdated);
@@ -1977,13 +2031,59 @@ export function BelPanel({
           </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={resetBakKeuze}
-          className="text-xs font-semibold text-green-dark hover:underline"
-        >
-          Wissel belbak
-        </button>
+        <div className="flex min-w-0 flex-wrap items-start justify-end gap-3 sm:gap-4">
+          {bakMode === "onderbezetting" ? (
+            <div className="min-w-0 max-w-[16rem] text-right sm:max-w-[18rem]">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                Meeste tekort
+                {onderbezettingInfo?.prioHorizon === "volgende_week"
+                  ? " · volgende week"
+                  : onderbezettingInfo?.prioHorizon === "deze_week"
+                    ? " · deze week"
+                    : ""}
+              </p>
+              {onderbezettingInfo == null ? (
+                <p className="mt-0.5 text-[11px] text-muted">Laden…</p>
+              ) : onderbezettingInfo.inBalans ||
+                onderbezettingInfo.tekort.length === 0 ? (
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Agenda’s in balans
+                  {onderbezettingInfo.avgVulPct != null
+                    ? ` · gem. ${onderbezettingInfo.avgVulPct}%`
+                    : ""}
+                </p>
+              ) : (
+                <ul className="mt-0.5 space-y-0.5">
+                  {onderbezettingInfo.tekort.slice(0, 5).map((a) => (
+                    <li
+                      key={a.id}
+                      className="truncate text-[11px] leading-snug text-ink"
+                      title={
+                        a.voorkeurProvincies?.length
+                          ? a.voorkeurProvincies.join(", ")
+                          : undefined
+                      }
+                    >
+                      <span className="font-semibold">{a.naam}</span>
+                      <span className="text-muted">
+                        {" "}
+                        · {a.vulPct != null ? `${a.vulPct}%` : "—"}
+                        {a.vrij > 0 ? ` · ${a.vrij} vrij` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={resetBakKeuze}
+            className="shrink-0 text-xs font-semibold text-green-dark hover:underline"
+          >
+            Wissel belbak
+          </button>
+        </div>
       </div>
 
       <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
