@@ -739,6 +739,11 @@ export function BelPanel({
     const gen = ++claimGenRef.current;
     setClaiming(true);
     setClaimError(null);
+    // Zonder bakkeuze: toch bel-UI tonen (Volgende → normale bak)
+    if (!bakFilterRef.current.mode) {
+      bakFilterRef.current = { mode: "normaal", provincie: null };
+      setBakMode("normaal");
+    }
     try {
       const res = await fetch("/api/bel/claim-next", {
         method: "POST",
@@ -1502,10 +1507,66 @@ export function BelPanel({
     }
   }
 
-  // Stap 1: kies belbak
-  if (bakMode === null) {
+  /**
+   * Eigen terugbels bovenaan de belpagina (ook vóór bakkeuze).
+   * Alleen toegewezen aan jou of door jou ingepland — niet van andere planners.
+   */
+  const showTerugbelBanner =
+    bakMode !== "annuleringen" &&
+    bakMode !== "prio_omplannen" &&
+    terugbelDue.length > 0;
+
+  const terugbelBanner = showTerugbelBanner ? (
+    <div className="border-b border-[#C45A12]/25 bg-[#FFF8F3] px-4 py-2.5 sm:px-5">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#C45A12]">
+        Terugbellen ({terugbelDue.length}) — bovenaan tot afgevinkt
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {terugbelDue.map(({ lead, afspraak, warm }) => {
+          const active = currentId === lead.id;
+          return (
+            <button
+              key={afspraak.id}
+              type="button"
+              disabled={claiming}
+              onClick={() => void openTerugbelLead(lead.id)}
+              className={[
+                "inline-flex max-w-full items-center gap-2 border px-2.5 py-1 text-left text-xs transition disabled:opacity-60",
+                active
+                  ? warm
+                    ? "border-[#C9A227] bg-[#FFF8D6] text-[#8A6D00] ring-1 ring-[#C9A227]/40"
+                    : "border-[#C45A12] bg-white text-ink ring-1 ring-[#C45A12]/30"
+                  : warm
+                    ? "border-[#C9A227]/50 bg-[#FFF8D6] text-[#8A6D00] hover:border-[#C9A227]"
+                    : "border-[#C45A12]/35 bg-white text-ink hover:border-[#C45A12]",
+              ].join(" ")}
+            >
+              <span
+                className={[
+                  "shrink-0 font-bold tabular-nums",
+                  warm ? "text-[#8A6D00]" : "text-[#C45A12]",
+                ].join(" ")}
+              >
+                {formatTimeNl(afspraak.start_at)}
+              </span>
+              <span className="truncate font-medium">
+                {warm ? "★ " : ""}
+                {lead.naam}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
+  // Stap 1: kies belbak — terugbels altijd bovenaan
+  // (niet blokkeren als je via een terugbelchip al een lead open hebt)
+  if (bakMode === null && !current) {
     return (
-      <div className="px-6 py-10 sm:px-8">
+      <div>
+        {terugbelBanner}
+        <div className="px-6 py-10 sm:px-8">
         <div className="mx-auto max-w-xl text-center">
           <p className="font-display text-xl font-semibold text-ink">
             Welke belbak?
@@ -1626,6 +1687,7 @@ export function BelPanel({
             </p>
           </button>
         </div>
+        </div>
       </div>
     );
   }
@@ -1633,7 +1695,9 @@ export function BelPanel({
   // Stap 2 (provincie): kies provincie
   if (bakMode === "provincie" && !selectedProvincie) {
     return (
-      <div className="px-6 py-10 sm:px-8">
+      <div>
+        {terugbelBanner}
+        <div className="px-6 py-10 sm:px-8">
         <div className="mx-auto max-w-2xl">
           <button
             type="button"
@@ -1703,21 +1767,27 @@ export function BelPanel({
             })}
           </div>
         </div>
+        </div>
       </div>
     );
   }
 
   if (claiming && !current) {
     return (
-      <div className="px-6 py-14 text-center">
-        <p className="text-sm text-muted">Volgende lead ophalen…</p>
+      <div>
+        {terugbelBanner}
+        <div className="px-6 py-14 text-center">
+          <p className="text-sm text-muted">Volgende lead ophalen…</p>
+        </div>
       </div>
     );
   }
 
   if (claimError && !current) {
     return (
-      <div className="px-6 py-14 text-center">
+      <div>
+        {terugbelBanner}
+        <div className="px-6 py-14 text-center">
         <p className="font-display text-lg font-semibold text-ink">
           Bel-claim mislukt
         </p>
@@ -1745,6 +1815,7 @@ export function BelPanel({
             Andere belbak
           </button>
         </div>
+        </div>
       </div>
     );
   }
@@ -1759,7 +1830,9 @@ export function BelPanel({
     const isAnnuleringen = bakMode === "annuleringen";
     const isPrioBak = bakMode === "prio_omplannen";
     return (
-      <div className="px-6 py-14 text-center">
+      <div>
+        {terugbelBanner}
+        <div className="px-6 py-14 text-center">
         <p className="font-display text-lg font-semibold text-ink">
           {isPrioBak
             ? "Geen PRIO-leads meer"
@@ -1787,63 +1860,10 @@ export function BelPanel({
         >
           Andere belbak
         </button>
+        </div>
       </div>
     );
   }
-
-  /**
-   * Eigen terugbels (toegewezen of zelf ingepland) — ook in Nieuwe bellers.
-   * Geen chips in herplan-bakken.
-   */
-  const showTerugbelBanner =
-    bakMode !== "annuleringen" &&
-    bakMode !== "prio_omplannen" &&
-    terugbelDue.length > 0;
-
-  const terugbelBanner =
-    showTerugbelBanner ? (
-      <div className="border-b border-[#C45A12]/25 bg-[#FFF8F3] px-4 py-2.5 sm:px-5">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#C45A12]">
-          Terugbellen ({terugbelDue.length}) — vanaf gepland tijdstip
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {terugbelDue.map(({ lead, afspraak, warm }) => {
-            const active = currentId === lead.id;
-            return (
-              <button
-                key={afspraak.id}
-                type="button"
-                disabled={claiming}
-                onClick={() => void openTerugbelLead(lead.id)}
-                className={[
-                  "inline-flex max-w-full items-center gap-2 border px-2.5 py-1 text-left text-xs transition disabled:opacity-60",
-                  active
-                    ? warm
-                      ? "border-[#C9A227] bg-[#FFF8D6] text-[#8A6D00] ring-1 ring-[#C9A227]/40"
-                      : "border-[#C45A12] bg-white text-ink ring-1 ring-[#C45A12]/30"
-                    : warm
-                      ? "border-[#C9A227]/50 bg-[#FFF8D6] text-[#8A6D00] hover:border-[#C9A227]"
-                      : "border-[#C45A12]/35 bg-white text-ink hover:border-[#C45A12]",
-                ].join(" ")}
-              >
-                <span
-                  className={[
-                    "shrink-0 font-bold tabular-nums",
-                    warm ? "text-[#8A6D00]" : "text-[#C45A12]",
-                  ].join(" ")}
-                >
-                  {formatTimeNl(afspraak.start_at)}
-                </span>
-                <span className="truncate font-medium">
-                  {warm ? "★ " : ""}
-                  {lead.naam}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    ) : null;
 
   if (!current) {
     return (

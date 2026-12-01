@@ -205,7 +205,7 @@ export function activeBelAfspraak(
 
 /**
  * Terugbel-afspraak die als chip bovenaan Bellen hoort (niet in de belwachtrij):
- * pas vanaf het geplande moment (`start_at`), tot afgevinkt/afgehandeld.
+ * vanaf de Amsterdam-dag van het geplande moment tot afgevinkt/afgehandeld.
  */
 export function isTerugbelDue(
   afspraak: Afspraak,
@@ -213,9 +213,7 @@ export function isTerugbelDue(
 ): boolean {
   if (!ACTIEVE_AFSPRAAK.has(afspraak.status)) return false;
   if (!isTerugbelSoort(afspraak.soort)) return false;
-  const start = new Date(afspraak.start_at).getTime();
-  if (Number.isNaN(start)) return false;
-  return start <= now.getTime();
+  return amsterdamDayKey(afspraak.start_at) <= amsterdamDayKey(now);
 }
 
 /**

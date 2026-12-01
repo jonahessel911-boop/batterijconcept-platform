@@ -37,7 +37,7 @@ Binnen de pool sorteert het systeem zo (hoogste laag wint):
 
 **Nieuwe bellers** = zelfde pool, **omgekeerde** sortering (laagste prio / oudste eerst), maar **zonder** leads met terugbel-flag/-notitie of terugbel-historie in de koude wachtrij. Bedoeld voor trainingsbellers.
 
-**Terugbelchips** (alle bakken behalve herplan): alleen vanaf het **geplande tijdstip**, en alleen als jij de terugbel **toegewezen kreeg** of **zelf hebt ingepland** — niet die van andere planners.
+**Terugbelchips** staan bovenaan de belpagina (ook vóór bakkeuze), vanaf de **Amsterdam-dag** van het geplande moment, tot afgevinkt. Alleen als jij de terugbel **toegewezen kreeg** of **zelf hebt ingepland** — niet die van andere planners.
 
 **Provincie-bak** = zelfde sortering als normaal, maar alleen leads in de gekozen provincie (via postcode).
 
