@@ -1695,6 +1695,45 @@ export async function PATCH(
 
     const leadId = (before?.lead_id || data.lead_id) as string | undefined;
     if (leadId) {
+      // Kanban/PATCH schouwweek — zelfde lead_event als POST /schouw (live-wall bel).
+      if (
+        (body.schouw_jaar !== undefined || body.schouw_week !== undefined) &&
+        typeof patch.schouw_jaar === "number" &&
+        typeof patch.schouw_week === "number"
+      ) {
+        const prevJaar =
+          (before as { schouw_jaar?: number | null } | null)?.schouw_jaar ??
+          null;
+        const prevWeek =
+          (before as { schouw_week?: number | null } | null)?.schouw_week ??
+          null;
+        if (prevJaar !== patch.schouw_jaar || prevWeek !== patch.schouw_week) {
+          const weekLabel = `${patch.schouw_jaar}-W${String(
+            patch.schouw_week
+          ).padStart(2, "0")}`;
+          await logLeadEvent({
+            leadId,
+            soort: "schouw",
+            titel: `Schouwweek gezet (W${patch.schouw_week})`,
+            detail: [
+              weekLabel,
+              data.project_nummer
+                ? `Project ${data.project_nummer}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            meta: {
+              project_id: id,
+              schouw_jaar: patch.schouw_jaar,
+              schouw_week: patch.schouw_week,
+              schouw_at:
+                typeof patch.schouw_at === "string" ? patch.schouw_at : null,
+            },
+          });
+        }
+      }
+
       if (body.status && before?.status && body.status !== before.status) {
         const aangevraagdAt =
           body.status === "warmtefonds_aangevraagd"

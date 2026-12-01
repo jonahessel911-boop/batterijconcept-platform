@@ -2303,6 +2303,8 @@ type BelIngeplandMomentEvent = {
   bellerNaam: string;
   leadLabel: string;
   soortLabel: string;
+  /** Default: “Afspraak ingepland”. */
+  eyebrow?: string;
 };
 
 const DAY_POLL_MS = 8_000;
@@ -2323,6 +2325,37 @@ function belSoortLabel(soort: string): string {
   if (s === "vervolg_tel") return "Vervolg telefonisch";
   if (s === "vervolg_punt") return "Vervolg punt";
   return s || "Huisbezoek";
+}
+
+function schouwMomentFromActivity(ev: {
+  id: string;
+  titel: string;
+  detail: string | null;
+  leadNaam: string | null;
+  actorNaam: string | null;
+}): BelIngeplandMomentEvent | null {
+  const titel = (ev.titel || "").trim();
+  const lower = titel.toLowerCase();
+  if (lower.includes("gewijzigd") || lower.includes("verzet")) return null;
+  const isWeek = lower.includes("schouwweek");
+  const isDay =
+    lower.includes("schouwdatum") ||
+    lower.includes("schouwdag") ||
+    lower.includes("schouw gepland");
+  if (!isWeek && !isDay && !lower.includes("schouw")) return null;
+  return {
+    id: `schouw-${ev.id}`,
+    bellerNaam: ev.actorNaam || ev.leadNaam || "Schouw",
+    leadLabel: ev.actorNaam
+      ? ev.leadNaam || ev.detail || ""
+      : ev.detail || "",
+    soortLabel: isWeek ? "Schouwweek" : isDay ? "Schouwdag" : "Schouw",
+    eyebrow: isWeek
+      ? "Schouwweek gepland"
+      : isDay
+        ? "Schouwdag gepland"
+        : "Schouw gepland",
+  };
 }
 
 function afboekUitkomstFromTitel(titel: string): string {
@@ -2611,7 +2644,7 @@ function BelIngeplandMomentOverlay({
       <CockpitConfettiBurst />
       <div className="relative mx-4 max-w-[92vw] text-center">
         <p className="bel-ingepland-pop text-[clamp(0.75rem,1.8vw,0.95rem)] font-black uppercase tracking-[0.36em] text-sky-300">
-          Afspraak ingepland
+          {event.eyebrow || "Afspraak ingepland"}
         </p>
         <p className="bel-ingepland-pop-delay mt-3 font-display text-[clamp(2.2rem,9vw,5rem)] font-black leading-[0.95] tracking-tight text-white">
           {event.bellerNaam}
@@ -2812,6 +2845,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
   const belIngeplandGenRef = useRef(0);
   const belIngeplandSeenRef = useRef<Set<string>>(new Set());
   const belIngeplandBootstrappedRef = useRef(false);
+  const schouwMomentSeenRef = useRef<Set<string>>(new Set());
+  const schouwMomentBootstrappedRef = useRef(false);
   const afboekMomentQueueRef = useRef<AfboekMomentEvent[]>([]);
   const celebratingAfboekMomentRef = useRef(false);
   const afboekMomentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -3462,6 +3497,34 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     [enqueueBelIngeplandMoment, overviewMode]
   );
 
+  /** Live wall: zelfde bel-melding bij schouwweek / schouwdag inplannen. */
+  const ingestWallSchouwPlanned = useCallback(
+    (wall: WallboardOverview | null | undefined) => {
+      if (overviewMode !== "live" || !wall) return;
+      const list = wall.activity || [];
+      if (!schouwMomentBootstrappedRef.current) {
+        for (const ev of list) {
+          if (ev.kind !== "schouw") continue;
+          schouwMomentSeenRef.current.add(ev.id);
+        }
+        schouwMomentBootstrappedRef.current = true;
+        return;
+      }
+      const fresh = list
+        .filter(
+          (ev) =>
+            ev.kind === "schouw" && !schouwMomentSeenRef.current.has(ev.id)
+        )
+        .sort((a, b) => a.at.localeCompare(b.at));
+      for (const ev of fresh) {
+        schouwMomentSeenRef.current.add(ev.id);
+        const moment = schouwMomentFromActivity(ev);
+        if (moment) enqueueBelIngeplandMoment(moment);
+      }
+    },
+    [enqueueBelIngeplandMoment, overviewMode]
+  );
+
   const loadReport = useCallback(
     async (opts?: { silent?: boolean; signal?: AbortSignal }) => {
       const silent = opts?.silent === true;
@@ -3489,6 +3552,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
         if (overviewMode === "live") {
           ingestWallOfferActivity(next.wallboard);
           ingestWallBelIngepland(next.wallboard);
+          ingestWallSchouwPlanned(next.wallboard);
           ingestWallAfboekActivity(next.wallboard);
         }
         setError(null);
@@ -3514,6 +3578,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
       ingestWallAfboekActivity,
       ingestWallBelIngepland,
       ingestWallOfferActivity,
+      ingestWallSchouwPlanned,
       overviewMode,
     ]
   );
@@ -3533,6 +3598,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     belIngeplandGenRef.current += 1;
     if (belIngeplandTimerRef.current) clearTimeout(belIngeplandTimerRef.current);
     setBelIngeplandMoment(null);
+    schouwMomentBootstrappedRef.current = false;
+    schouwMomentSeenRef.current = new Set();
     afboekMomentBootstrappedRef.current = false;
     afboekMomentSeenRef.current = new Set();
     afboekMomentQueueRef.current = [];
