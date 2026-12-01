@@ -16,7 +16,11 @@ import type {
   MarketingSourceSlice,
   MarketingWeekBucket,
 } from "@/lib/marketing-rapportage";
-import { buildChannelsFromCampaigns } from "@/lib/marketing-rapportage";
+import {
+  buildChannelsFromCampaigns,
+  channelsForWeeks,
+} from "@/lib/marketing-rapportage";
+import type { MarketingChannelGroup } from "@/lib/marketing-rapportage";
 import { SourceBrandMark } from "./SourceBrandMark";
 import { tiktokAuthUrl } from "@/lib/tiktok-ads";
 import { MarketingTrendChart } from "./MarketingTrendChart";
@@ -80,6 +84,14 @@ function fmtRoas(n: number | null | undefined): string {
 function num(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "—";
   return n.toLocaleString("nl-NL");
+}
+
+function pct1(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return "—";
+  return `${n.toLocaleString("nl-NL", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })}%`;
 }
 
 /** % t.o.v. vorige periode; null als niet berekenbaar. */
@@ -182,14 +194,8 @@ function MetricsCells({
       <td className={`${base} hidden whitespace-nowrap text-right text-muted md:table-cell`}>
         {m.cpl != null ? formatEuro(m.cpl) : "—"}
       </td>
-      <td className={`${base} whitespace-nowrap text-right`}>
-        {m.leadToAppt != null
-          ? `${m.leadToAppt.toLocaleString("nl-NL", {
-              minimumFractionDigits: 1,
-              maximumFractionDigits: 1,
-            })}%`
-          : "—"}
-      </td>
+      <td className={`${base} whitespace-nowrap text-right`}>{pct1(m.leadToContact)}</td>
+      <td className={`${base} whitespace-nowrap text-right`}>{pct1(m.leadToAppt)}</td>
       <td className={`${base} hidden whitespace-nowrap text-right md:table-cell`}>
         {num(m.afspraken)}
       </td>
@@ -222,19 +228,251 @@ const METRIC_HEADERS = (
     <th className={`${sheetHead} hidden md:table-cell`}>CPL</th>
     <th
       className={sheetHead}
-      title="Van de leads die in deze periode bij deze campagne of ad binnenkwamen: aandeel met een huisbezoek."
+      title="Lead → contact. Van de leads die in deze periode binnenkwamen: aandeel dat bereikt is. Nieuw, geen contact en foutief nummer tellen niet. Een afspraak telt wel."
+    >
+      L→C
+    </th>
+    <th
+      className={sheetHead}
+      title="Lead → afspraak, van de bereikte leads. Aandeel met een huisbezoek dat niet geannuleerd is."
     >
       L→A
     </th>
-    <th className={`${sheetHead} hidden md:table-cell`}>Afspr.</th>
+    <th
+      className={`${sheetHead} hidden md:table-cell`}
+      title="Nieuwe huisbezoeken, zonder geannuleerde afspraken."
+    >
+      Afspr.
+    </th>
     <th className={`${sheetHead} hidden md:table-cell`}>CPA</th>
-    <th className={sheetHead}>Deals</th>
+    <th
+      className={sheetHead}
+      title="Getekende sales, zonder hold sales actie en zonder annulering."
+    >
+      Deals
+    </th>
     <th className={`${sheetHead} hidden md:table-cell`}>CPD</th>
     <th className={sheetHead}>Omzet</th>
     <th className={`${sheetHead} hidden md:table-cell`}>RPA</th>
     <th className={`${sheetHead} hidden md:table-cell`}>ROAS</th>
   </>
 );
+
+function channelRowKey(scopeKey: string, channelKey: string): string {
+  return `${scopeKey}::ch::${channelKey}`;
+}
+function platformRowKey(scopeKey: string, source: string): string {
+  return `${scopeKey}::pl::${source}`;
+}
+function campaignRowKey(
+  scopeKey: string,
+  source: string,
+  campKey: string
+): string {
+  return `${scopeKey}::camp::${source}::${campKey}`;
+}
+function monthScopeKey(monthKey: string): string {
+  return `maand:${monthKey}`;
+}
+
+function toggleOpenKey(
+  setter: (fn: (prev: Set<string>) => Set<string>) => void,
+  key: string
+) {
+  setter((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+}
+
+function expandBreakdown(
+  scope: string,
+  channels: MarketingChannelGroup[],
+  setOpenChannels: (fn: (prev: Set<string>) => Set<string>) => void,
+  setOpenPlatforms: (fn: (prev: Set<string>) => Set<string>) => void
+) {
+  setOpenChannels((chs) => {
+    const n = new Set(chs);
+    for (const ch of channels) n.add(channelRowKey(scope, ch.key));
+    return n;
+  });
+  setOpenPlatforms((pls) => {
+    const n = new Set(pls);
+    for (const ch of channels) {
+      for (const pl of ch.platforms) n.add(platformRowKey(scope, pl.key));
+    }
+    return n;
+  });
+}
+
+function CampaignBreakdown({
+  scopeKey,
+  channels,
+  openChannels,
+  openPlatforms,
+  openCampaigns,
+  setOpenChannels,
+  setOpenPlatforms,
+  setOpenCampaigns,
+  nested = false,
+}: {
+  scopeKey: string;
+  channels: MarketingChannelGroup[];
+  openChannels: Set<string>;
+  openPlatforms: Set<string>;
+  openCampaigns: Set<string>;
+  setOpenChannels: (fn: (prev: Set<string>) => Set<string>) => void;
+  setOpenPlatforms: (fn: (prev: Set<string>) => Set<string>) => void;
+  setOpenCampaigns: (fn: (prev: Set<string>) => Set<string>) => void;
+  /** Onder een weekrij extra inspringen. */
+  nested?: boolean;
+}) {
+  const pad = nested
+    ? ["pl-9", "pl-12", "pl-16", "pl-20"]
+    : ["pl-6", "pl-9", "pl-12", "pl-16"];
+  return (
+    <>
+      {channels.map((ch) => {
+        const chKey = channelRowKey(scopeKey, ch.key);
+        const chOpen = openChannels.has(chKey);
+        const hasPlatforms = ch.platforms.length > 0;
+        return (
+          <Fragment key={`${scopeKey}-${ch.key}`}>
+            <tr
+              className={
+                hasPlatforms ? "cursor-pointer hover:bg-[#FAFBFA]" : ""
+              }
+              onClick={
+                hasPlatforms
+                  ? () => toggleOpenKey(setOpenChannels, chKey)
+                  : undefined
+              }
+            >
+              <td
+                className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-[#F7F9F8] ${pad[0]} text-left font-semibold md:max-w-[18rem]`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 text-muted">
+                    {hasPlatforms ? (chOpen ? "▾" : "▸") : "·"}
+                  </span>
+                  {ch.label}
+                </span>
+              </td>
+              <MetricsCells m={ch} />
+            </tr>
+            {chOpen
+              ? ch.platforms.map((pl) => {
+                  const plKey = platformRowKey(scopeKey, pl.key);
+                  const plOpen = openPlatforms.has(plKey);
+                  const hasCamps = pl.campaigns.length > 0;
+                  return (
+                    <Fragment key={`${scopeKey}-${pl.key}`}>
+                      <tr
+                        className={
+                          hasCamps ? "cursor-pointer hover:bg-[#FAFBFA]" : ""
+                        }
+                        onClick={
+                          hasCamps
+                            ? () => toggleOpenKey(setOpenPlatforms, plKey)
+                            : undefined
+                        }
+                      >
+                        <td
+                          className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white ${pad[1]} text-left font-medium md:max-w-[18rem]`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 shrink-0 text-muted">
+                              {hasCamps ? (plOpen ? "▾" : "▸") : "·"}
+                            </span>
+                            <SourceBrandMark
+                              source={pl.key}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            <span className="truncate">{pl.label}</span>
+                          </span>
+                        </td>
+                        <MetricsCells m={pl} />
+                      </tr>
+                      {plOpen
+                        ? [...pl.campaigns]
+                            .sort(
+                              (a, b) =>
+                                b.spend - a.spend || b.leads - a.leads
+                            )
+                            .map((c) => {
+                              const ads = [...(c.ads || [])].sort(
+                                (a, b) =>
+                                  b.spend - a.spend || b.leads - a.leads
+                              );
+                              const hasAds = ads.length > 0;
+                              const cKey = campaignRowKey(
+                                scopeKey,
+                                c.source || pl.key,
+                                c.key
+                              );
+                              const cOpen = openCampaigns.has(cKey);
+                              return (
+                                <Fragment key={cKey}>
+                                  <tr
+                                    className={
+                                      hasAds
+                                        ? "cursor-pointer hover:bg-[#FAFBFA]"
+                                        : "hover:bg-[#FAFBFA]"
+                                    }
+                                    onClick={
+                                      hasAds
+                                        ? () =>
+                                            toggleOpenKey(setOpenCampaigns, cKey)
+                                        : undefined
+                                    }
+                                  >
+                                    <td
+                                      className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white ${pad[2]} text-left font-medium md:max-w-[18rem]`}
+                                    >
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="w-3 shrink-0 text-muted">
+                                          {hasAds ? (cOpen ? "▾" : "▸") : ""}
+                                        </span>
+                                        <span className="truncate" title={c.label}>
+                                          {c.label}
+                                        </span>
+                                      </span>
+                                    </td>
+                                    <MetricsCells m={c} />
+                                  </tr>
+                                  {cOpen
+                                    ? ads.map((ad) => (
+                                        <tr
+                                          key={`${cKey}-${ad.key}`}
+                                          className="hover:bg-[#FAFBFA]"
+                                        >
+                                          <td
+                                            className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white ${pad[3]} text-left font-normal text-ink md:max-w-[18rem]`}
+                                          >
+                                            <span className="truncate" title={ad.label}>
+                                              {ad.label}
+                                            </span>
+                                          </td>
+                                          <MetricsCells m={ad} />
+                                        </tr>
+                                      ))
+                                    : null}
+                                </Fragment>
+                              );
+                            })
+                        : null}
+                    </Fragment>
+                  );
+                })
+              : null}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
 
 export type MarketingPanelRangeProps = {
   rangeMode?: RangeMode;
@@ -360,6 +598,12 @@ export function MarketingPanel({
           setOpenMonths(new Set([focusMonth.monthKey]));
           setOpenWeeks(new Set());
           setFocusMonthYm(focusMonth.monthKey);
+          expandBreakdown(
+            monthScopeKey(focusMonth.monthKey),
+            channelsForWeeks(focusMonth.weeks),
+            setOpenChannels,
+            setOpenPlatforms
+          );
         }
       } else {
         const focusMonth =
@@ -368,10 +612,13 @@ export function MarketingPanel({
           ) || payload.months[payload.months.length - 1];
         if (focusMonth?.monthKey) {
           setOpenMonths(new Set([focusMonth.monthKey]));
-          const openKey =
-            focusMonth.weeks.find((w) => w.weekKey === weekKey)?.weekKey ||
-            focusMonth.weeks[focusMonth.weeks.length - 1]?.weekKey;
-          setOpenWeeks(openKey ? new Set([openKey]) : new Set());
+          setOpenWeeks(new Set());
+          expandBreakdown(
+            monthScopeKey(focusMonth.monthKey),
+            channelsForWeeks(focusMonth.weeks),
+            setOpenChannels,
+            setOpenPlatforms
+          );
         }
       }
     } catch (e) {
@@ -388,12 +635,26 @@ export function MarketingPanel({
   }, [load]);
 
   function toggleMonth(key: string) {
+    const opening = !openMonths.has(key);
     setOpenMonths((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
+    if (!opening) return;
+    const months =
+      sourceFilter === "all"
+        ? data?.months
+        : data?.bySource?.find((s) => s.source === sourceFilter)?.months;
+    const month = months?.find((m) => m.monthKey === key);
+    if (!month) return;
+    expandBreakdown(
+      monthScopeKey(key),
+      channelsForWeeks(month.weeks),
+      setOpenChannels,
+      setOpenPlatforms
+    );
   }
 
   function toggleWeek(key: string) {
@@ -431,29 +692,6 @@ export function MarketingPanel({
       }
       return next;
     });
-  }
-
-  function toggleKey(setter: typeof setOpenCampaigns, key: string) {
-    setter((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
-
-  function channelRowKey(weekKey: string, channelKey: string): string {
-    return `${weekKey}::ch::${channelKey}`;
-  }
-  function platformRowKey(weekKey: string, source: string): string {
-    return `${weekKey}::pl::${source}`;
-  }
-  function campaignRowKey(
-    weekKey: string,
-    source: string,
-    campKey: string
-  ): string {
-    return `${weekKey}::camp::${source}::${campKey}`;
   }
 
   const activeSlice = useMemo(() => {
@@ -517,6 +755,8 @@ export function MarketingPanel({
           deals: m.deals,
           omzet: m.omzet,
           cpl: m.cpl,
+          leadToContact: m.leadToContact,
+          reachedLeads: m.reachedLeads,
           leadToAppt: m.leadToAppt,
           cohortLeads: m.cohortLeads,
           appointedLeads: m.appointedLeads,
@@ -559,6 +799,8 @@ export function MarketingPanel({
           deals: d.deals,
           omzet: d.omzet,
           cpl: d.cpl,
+          leadToContact: d.leadToContact,
+          reachedLeads: d.reachedLeads,
           leadToAppt: d.leadToAppt,
           cohortLeads: d.cohortLeads,
           appointedLeads: d.appointedLeads,
@@ -585,6 +827,8 @@ export function MarketingPanel({
       deals: w.deals,
       omzet: w.omzet,
       cpl: w.cpl,
+      leadToContact: w.leadToContact,
+      reachedLeads: w.reachedLeads,
       leadToAppt: w.leadToAppt,
       cohortLeads: w.cohortLeads,
       appointedLeads: w.appointedLeads,
@@ -816,12 +1060,20 @@ export function MarketingPanel({
               label="CPL"
               value={t?.cpl != null ? formatEuro(t.cpl) : "—"}
             />
-            <Kpi label="Afspraken" value={num(t?.afspraken)} />
+            <Kpi
+              label="Afspraken"
+              value={num(t?.afspraken)}
+              hint="netto, niet geannuleerd"
+            />
             <Kpi
               label="CPA"
               value={t?.cpa != null ? formatEuro(t.cpa) : "—"}
             />
-            <Kpi label="Deals" value={num(t?.deals)} />
+            <Kpi
+              label="Deals"
+              value={num(t?.deals)}
+              hint="netto, geen hold of annulering"
+            />
             <Kpi
               label="CPD"
               value={t?.cac != null ? formatEuro(t.cac) : "—"}
@@ -925,8 +1177,8 @@ export function MarketingPanel({
                 Campagnes
               </p>
               <p className="mt-0.5 text-xs text-muted">
-                Maand → week → Social / Native / Search → platform → campagne →
-                ad
+                Maand → Social / Native / Search → platform → campagne → ad.
+                Weken staan eronder.
               </p>
             </header>
             <div className="min-w-0 max-w-full overflow-x-auto p-3 sm:p-4">
@@ -976,8 +1228,19 @@ export function MarketingPanel({
                               tone={monthSelected ? "selected" : "total"}
                             />
                           </tr>
-                          {mOpen
-                            ? month.weeks.map((wk) => {
+                          {mOpen ? (
+                            <>
+                              <CampaignBreakdown
+                                scopeKey={monthScopeKey(month.monthKey)}
+                                channels={channelsForWeeks(month.weeks)}
+                                openChannels={openChannels}
+                                openPlatforms={openPlatforms}
+                                openCampaigns={openCampaigns}
+                                setOpenChannels={setOpenChannels}
+                                setOpenPlatforms={setOpenPlatforms}
+                                setOpenCampaigns={setOpenCampaigns}
+                              />
+                              {month.weeks.map((wk) => {
                                 const wOpen = openWeeks.has(wk.weekKey);
                                 const weekSelected =
                                   mode === "weeks" && wk.weekKey === weekKey;
@@ -1014,233 +1277,24 @@ export function MarketingPanel({
                                         }
                                       />
                                     </tr>
-                                    {wOpen
-                                      ? channels.map((ch) => {
-                                          const chKey = channelRowKey(
-                                            wk.weekKey,
-                                            ch.key
-                                          );
-                                          const chOpen = openChannels.has(chKey);
-                                          const hasPlatforms =
-                                            ch.platforms.length > 0;
-                                          return (
-                                            <Fragment
-                                              key={`${wk.weekKey}-${ch.key}`}
-                                            >
-                                              <tr
-                                                className={
-                                                  hasPlatforms
-                                                    ? "cursor-pointer hover:bg-[#FAFBFA]"
-                                                    : ""
-                                                }
-                                                onClick={
-                                                  hasPlatforms
-                                                    ? () =>
-                                                        toggleKey(
-                                                          setOpenChannels,
-                                                          chKey
-                                                        )
-                                                    : undefined
-                                                }
-                                              >
-                                                <td
-                                                  className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-[#F7F9F8] pl-9 text-left font-semibold md:max-w-[18rem]`}
-                                                >
-                                                  <span className="inline-flex items-center gap-1.5">
-                                                    <span className="w-3 text-muted">
-                                                      {hasPlatforms
-                                                        ? chOpen
-                                                          ? "▾"
-                                                          : "▸"
-                                                        : "·"}
-                                                    </span>
-                                                    {ch.label}
-                                                  </span>
-                                                </td>
-                                                <MetricsCells m={ch} />
-                                              </tr>
-                                              {chOpen
-                                                ? ch.platforms.map((pl) => {
-                                                    const plKey =
-                                                      platformRowKey(
-                                                        wk.weekKey,
-                                                        pl.key
-                                                      );
-                                                    const plOpen =
-                                                      openPlatforms.has(plKey);
-                                                    const hasCamps =
-                                                      pl.campaigns.length > 0;
-                                                    return (
-                                                      <Fragment
-                                                        key={`${wk.weekKey}-${pl.key}`}
-                                                      >
-                                                        <tr
-                                                          className={
-                                                            hasCamps
-                                                              ? "cursor-pointer hover:bg-[#FAFBFA]"
-                                                              : ""
-                                                          }
-                                                          onClick={
-                                                            hasCamps
-                                                              ? () =>
-                                                                  toggleKey(
-                                                                    setOpenPlatforms,
-                                                                    plKey
-                                                                  )
-                                                              : undefined
-                                                          }
-                                                        >
-                                                          <td
-                                                            className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white pl-12 text-left font-medium md:max-w-[18rem]`}
-                                                          >
-                                                            <span className="flex items-center gap-1.5">
-                                                              <span className="w-3 shrink-0 text-muted">
-                                                                {hasCamps
-                                                                  ? plOpen
-                                                                    ? "▾"
-                                                                    : "▸"
-                                                                  : "·"}
-                                                              </span>
-                                                              <SourceBrandMark
-                                                                source={pl.key}
-                                                                className="h-3.5 w-3.5 shrink-0"
-                                                              />
-                                                              <span className="truncate">
-                                                                {pl.label}
-                                                              </span>
-                                                            </span>
-                                                          </td>
-                                                          <MetricsCells m={pl} />
-                                                        </tr>
-                                                        {plOpen
-                                                          ? [...pl.campaigns]
-                                                              .sort(
-                                                                (a, b) =>
-                                                                  b.spend -
-                                                                    a.spend ||
-                                                                  b.leads -
-                                                                    a.leads
-                                                              )
-                                                              .map((c) => {
-                                                                const ads = [
-                                                                  ...(c.ads ||
-                                                                    []),
-                                                                ].sort(
-                                                                  (a, b) =>
-                                                                    b.spend -
-                                                                      a.spend ||
-                                                                    b.leads -
-                                                                      a.leads
-                                                                );
-                                                                const hasAds =
-                                                                  ads.length >
-                                                                  0;
-                                                                const cKey =
-                                                                  campaignRowKey(
-                                                                    wk.weekKey,
-                                                                    c.source ||
-                                                                      pl.key,
-                                                                    c.key
-                                                                  );
-                                                                const cOpen =
-                                                                  openCampaigns.has(
-                                                                    cKey
-                                                                  );
-                                                                return (
-                                                                  <Fragment
-                                                                    key={cKey}
-                                                                  >
-                                                                    <tr
-                                                                      className={
-                                                                        hasAds
-                                                                          ? "cursor-pointer hover:bg-[#FAFBFA]"
-                                                                          : "hover:bg-[#FAFBFA]"
-                                                                      }
-                                                                      onClick={
-                                                                        hasAds
-                                                                          ? () =>
-                                                                              toggleKey(
-                                                                                setOpenCampaigns,
-                                                                                cKey
-                                                                              )
-                                                                          : undefined
-                                                                      }
-                                                                    >
-                                                                      <td
-                                                                        className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white pl-16 text-left font-medium md:max-w-[18rem]`}
-                                                                      >
-                                                                        <span className="flex items-center gap-1.5">
-                                                                          <span className="w-3 shrink-0 text-muted">
-                                                                            {hasAds
-                                                                              ? cOpen
-                                                                                ? "▾"
-                                                                                : "▸"
-                                                                              : ""}
-                                                                          </span>
-                                                                          <span
-                                                                            className="truncate"
-                                                                            title={
-                                                                              c.label
-                                                                            }
-                                                                          >
-                                                                            {
-                                                                              c.label
-                                                                            }
-                                                                          </span>
-                                                                        </span>
-                                                                      </td>
-                                                                      <MetricsCells
-                                                                        m={c}
-                                                                      />
-                                                                    </tr>
-                                                                    {cOpen
-                                                                      ? ads.map(
-                                                                          (
-                                                                            ad
-                                                                          ) => (
-                                                                            <tr
-                                                                              key={`${cKey}-${ad.key}`}
-                                                                              className="hover:bg-[#FAFBFA]"
-                                                                            >
-                                                                              <td
-                                                                                className={`${sheetCell} sticky left-0 z-[1] max-w-[8.5rem] whitespace-normal bg-white pl-20 text-left font-normal text-ink md:max-w-[18rem]`}
-                                                                              >
-                                                                                <span
-                                                                                  className="truncate"
-                                                                                  title={
-                                                                                    ad.label
-                                                                                  }
-                                                                                >
-                                                                                  {
-                                                                                    ad.label
-                                                                                  }
-                                                                                </span>
-                                                                              </td>
-                                                                              <MetricsCells
-                                                                                m={
-                                                                                  ad
-                                                                                }
-                                                                              />
-                                                                            </tr>
-                                                                          )
-                                                                        )
-                                                                      : null}
-                                                                  </Fragment>
-                                                                );
-                                                              })
-                                                          : null}
-                                                      </Fragment>
-                                                    );
-                                                  })
-                                                : null}
-                                            </Fragment>
-                                          );
-                                        })
-                                      : null}
+                                    {wOpen ? (
+                                      <CampaignBreakdown
+                                        scopeKey={wk.weekKey}
+                                        channels={channels}
+                                        openChannels={openChannels}
+                                        openPlatforms={openPlatforms}
+                                        openCampaigns={openCampaigns}
+                                        setOpenChannels={setOpenChannels}
+                                        setOpenPlatforms={setOpenPlatforms}
+                                        setOpenCampaigns={setOpenCampaigns}
+                                        nested
+                                      />
+                                    ) : null}
                                   </Fragment>
                                 );
-                              })
-                            : null}
+                              })}
+                            </>
+                          ) : null}
                         </Fragment>
                       );
                     })}

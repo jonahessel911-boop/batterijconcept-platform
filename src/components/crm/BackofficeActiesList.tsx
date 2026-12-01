@@ -93,7 +93,7 @@ import {
   isAanbetalingFactuurOmschrijving,
   isRestantFactuurOmschrijving,
 } from "@/lib/aanbetaling";
-import { Phone } from "lucide-react";
+import { Building2, Calendar, Phone, Users } from "lucide-react";
 import { ActiePartyBurst } from "./ActiePartyBurst";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -126,6 +126,7 @@ import { addDays } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { nl } from "date-fns/locale";
 import { AMSTERDAM_TZ } from "@/lib/format";
+import { INSTALLATIE_BEZIG_TOT_LABEL } from "@/lib/planning-duur";
 import { isWarmtepompOrder } from "@/lib/project-product";
 
 function isOverstapNazorgTaak(taak: ProjectTaak): boolean {
@@ -176,6 +177,7 @@ type TaskRow = {
     | "eindafrekening"
     | "nazorg"
     | "service_vervolg"
+    | "schouw_fase_afwijking"
     | "terugbel";
   titel: string;
   klant: string;
@@ -201,6 +203,7 @@ function actieNogNietEchtAfgerond(row: TaskRow): boolean {
     if (!p) return true;
     return isServiceVervolgActieOpen(p);
   }
+  if (soort === "schouw_fase_afwijking") return true;
   return (
     soort === "schouw_inplannen" ||
     soort === "volgende_stap" ||
@@ -304,6 +307,10 @@ const TYPE_PILL: Record<TaskRow["kind"], { label: string; className: string }> =
     },
     service_vervolg: {
       label: "Oplevering",
+      className: "bg-[#FFF0E6] text-[#C45A12]",
+    },
+    schouw_fase_afwijking: {
+      label: "Schouw",
       className: "bg-[#FFF0E6] text-[#C45A12]",
     },
     schouw_week: {
@@ -1403,6 +1410,22 @@ function buildTaskRows(
       });
       continue;
     }
+    if (actie.soort === "schouw_fase_afwijking") {
+      rows.push({
+        key: `${actie.id}-fase`,
+        section: "schouw",
+        actie,
+        kind: "schouw_fase_afwijking",
+        titel: actie.titel,
+        klant: actie.leadNaam,
+        meta: actie.projectNummer || undefined,
+        dueAt: actie.deadlineAt,
+        overdue: actie.overdue,
+        prio: actie.vastgelopen || actie.prio || actie.overdue,
+        done: false,
+      });
+      continue;
+    }
     if (actie.soort === "volgende_stap") {
       rows.push({
         key: `${actie.id}-volgende`,
@@ -1726,6 +1749,10 @@ export function BackofficeActiesList({
   >({});
   const [weekKeuze, setWeekKeuze] = useState<Record<string, string>>({});
   const [installatieAtKeuze, setInstallatieAtKeuze] = useState<
+    Record<string, string>
+  >({});
+  const [koppelKeuze, setKoppelKeuze] = useState<Record<string, string>>({});
+  const [koppelNaamKeuze, setKoppelNaamKeuze] = useState<
     Record<string, string>
   >({});
   const [schouwAtKeuze, setSchouwAtKeuze] = useState<Record<string, string>>(
@@ -3753,6 +3780,7 @@ export function BackofficeActiesList({
       } else if (
         row.kind === "volgende_stap" ||
         row.kind === "schouw_inplannen" ||
+        row.kind === "schouw_fase_afwijking" ||
         row.kind === "bestel_materiaal" ||
         row.kind === "service_vervolg" ||
         row.kind === "wacht_warmtefonds"
@@ -5004,7 +5032,7 @@ export function BackofficeActiesList({
                 onPartnerChange={(pid) =>
                   setPartnerKeuze((p) => ({ ...p, [actie.id]: pid }))
                 }
-                onChange={(iso) =>
+                onChange={(iso, slot) => {
                   setInstallatieAtKeuze((p) => {
                     if (!iso) {
                       const next = { ...p };
@@ -5012,8 +5040,14 @@ export function BackofficeActiesList({
                       return next;
                     }
                     return { ...p, [actie.id]: iso };
-                  })
-                }
+                  });
+                  if (slot?.koppel_id) {
+                    setKoppelKeuze((p) => ({
+                      ...p,
+                      [actie.id]: slot.koppel_id as string,
+                    }));
+                  }
+                }}
               />
             ) : null}
             <button
@@ -5056,6 +5090,10 @@ export function BackofficeActiesList({
         body: JSON.stringify({
           installatie_at: new Date(iso).toISOString(),
           installatie_partner_id: partnerId,
+          installatie_koppel_id:
+            koppelKeuze[actie.id] ||
+            actie.project?.installatie_koppel_id ||
+            undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -5063,6 +5101,11 @@ export function BackofficeActiesList({
       if (data.project) onProjectUpdated?.(data.project as Project);
       setExpandedRow(null);
       setInstallatieAtKeuze((p) => {
+        const next = { ...p };
+        delete next[actie.id];
+        return next;
+      });
+      setKoppelNaamKeuze((p) => {
         const next = { ...p };
         delete next[actie.id];
         return next;
@@ -6736,76 +6779,280 @@ export function BackofficeActiesList({
                       selectedRow.kind === "schouw_week" ||
                       (selectedRow.kind === "volgende_stap" &&
                         isInstallatieActie(actie)) ? (
-                      <div className="flex flex-col lg:h-full lg:min-h-0 lg:overflow-hidden">
-                        <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-                          {(() => {
-                            const pid =
-                              partnerKeuze[actie.id] ||
-                              actie.project?.installatie_partner_id ||
-                              defaultPartnerId;
-                            if (!pid) {
-                              return (
-                                <p className="text-sm text-muted">
-                                  Kies rechts eerst een partner.
-                                </p>
-                              );
-                            }
-                            return (
-                              <PartnerSlotPicker
-                                partnerId={pid}
-                                soort={
-                                  isInstallatieActie(actie)
-                                    ? "installatie"
-                                    : "schouw"
-                                }
-                                leadId={actie.leadId}
-                                projectId={actie.projectId || null}
-                                excludeProjectId={actie.projectId || null}
-                                compact
-                                showBest
-                                lockBestToPartner={isInstallatieActie(actie)}
-                                afterIso={
-                                  isInstallatieActie(actie)
-                                    ? actie.project?.schouw_at || null
-                                    : null
-                                }
-                                value={
-                                  isInstallatieActie(actie)
-                                    ? installatieAtKeuze[actie.id] || null
-                                    : schouwAtKeuze[actie.id] || null
-                                }
-                                onPartnerChange={(id) =>
-                                  setPartnerKeuze((p) => ({
-                                    ...p,
-                                    [actie.id]: id,
-                                  }))
-                                }
-                                onChange={(iso) => {
-                                  if (isInstallatieActie(actie)) {
-                                    setInstallatieAtKeuze((p) => {
-                                      if (!iso) {
-                                        const n = { ...p };
-                                        delete n[actie.id];
-                                        return n;
-                                      }
-                                      return { ...p, [actie.id]: iso };
-                                    });
-                                  } else {
-                                    setSchouwAtKeuze((p) => {
-                                      if (!iso) {
-                                        const n = { ...p };
-                                        delete n[actie.id];
-                                        return n;
-                                      }
-                                      return { ...p, [actie.id]: iso };
+                      (() => {
+                        const installatiePlan = isInstallatieActie(actie);
+                        const pid =
+                          partnerKeuze[actie.id] ||
+                          actie.project?.installatie_partner_id ||
+                          defaultPartnerId;
+                        const iso = installatiePlan
+                          ? installatieAtKeuze[actie.id] || null
+                          : schouwAtKeuze[actie.id] || null;
+                        const koppelNaam = koppelNaamKeuze[actie.id] || "";
+                        const saleAt = actie.saleAt
+                          ? new Date(actie.saleAt)
+                          : actie.project
+                            ? saleMomentVanProject(actie.project)
+                            : new Date();
+                        const recommended = actie.project
+                          ? recommendedSchouwWeekForProject(
+                              actie.project,
+                              saleAt
+                            )
+                          : null;
+                        const recommendedValue = recommended
+                          ? schouwWeekValue(recommended.jaar, recommended.week)
+                          : "";
+                        const selectedWeek =
+                          weekKeuze[actie.id] || recommendedValue;
+                        const gekozenDag = iso
+                          ? formatInTimeZone(
+                              new Date(iso),
+                              AMSTERDAM_TZ,
+                              "EEEE d MMMM",
+                              { locale: nl }
+                            )
+                          : "";
+                        const gekozenTijd = iso
+                          ? formatInTimeZone(
+                              new Date(iso),
+                              AMSTERDAM_TZ,
+                              "HH:mm",
+                              { locale: nl }
+                            )
+                          : "";
+                        const busyPlan =
+                          busyId ===
+                          `${actie.id}-${installatiePlan ? "installatie" : "schouw"}`;
+                        const kanBevestigen = installatiePlan
+                          ? Boolean(pid && iso && koppelKeuze[actie.id])
+                          : Boolean(
+                              pid &&
+                                (iso ||
+                                  (selectedRow.kind === "schouw_week" &&
+                                    selectedWeek))
+                            );
+                        function wisKeuze() {
+                          if (installatiePlan) {
+                            setInstallatieAtKeuze((p) => {
+                              const n = { ...p };
+                              delete n[actie.id];
+                              return n;
+                            });
+                            setKoppelKeuze((p) => {
+                              const n = { ...p };
+                              delete n[actie.id];
+                              return n;
+                            });
+                            setKoppelNaamKeuze((p) => {
+                              const n = { ...p };
+                              delete n[actie.id];
+                              return n;
+                            });
+                          } else {
+                            setSchouwAtKeuze((p) => {
+                              const n = { ...p };
+                              delete n[actie.id];
+                              return n;
+                            });
+                          }
+                        }
+                        const submitLabel = busyPlan
+                          ? "Bezig…"
+                          : installatiePlan
+                            ? actie.project?.installatie_at
+                              ? "Installatie wijzigen en klant mailen"
+                              : "Installatie inplannen"
+                            : iso || selectedRow.kind === "schouw_inplannen"
+                              ? "Schouwdag inplannen"
+                              : "Schouwweek inplannen";
+                        const actions = (
+                          <>
+                            <button
+                              type="button"
+                              onClick={wisKeuze}
+                              className="rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-ink hover:bg-wash"
+                            >
+                              Annuleren
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyPlan || !kanBevestigen}
+                              onClick={() =>
+                                void (installatiePlan
+                                  ? planInstallatieFromActie(actie)
+                                  : planSchouwWeek(actie))
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-green px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              {installatiePlan ? (
+                                <Calendar className="size-4" />
+                              ) : null}
+                              {submitLabel}
+                            </button>
+                          </>
+                        );
+                        return (
+                          <div className="space-y-3">
+                            <label className="block text-[11px] font-semibold text-ink">
+                              Installateur
+                              <span className="mt-1.5 flex h-10 items-center gap-2 rounded-lg border border-line bg-white px-2.5">
+                                <Building2 className="size-4 shrink-0 text-muted" />
+                                <select
+                                  value={pid}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setPartnerKeuze((p) =>
+                                      v
+                                        ? { ...p, [actie.id]: v }
+                                        : (() => {
+                                            const n = { ...p };
+                                            delete n[actie.id];
+                                            return n;
+                                          })()
+                                    );
+                                    wisKeuze();
+                                  }}
+                                  className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
+                                >
+                                  <option value="">Kies installateur…</option>
+                                  {partners.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.naam}
+                                    </option>
+                                  ))}
+                                </select>
+                              </span>
+                            </label>
+
+                            {selectedRow.kind === "schouw_week" && !iso ? (
+                              <label className="block text-[10px] font-semibold uppercase text-muted">
+                                Schouwweek
+                                <select
+                                  value={selectedWeek}
+                                  onChange={(e) =>
+                                    setWeekKeuze((p) => ({
+                                      ...p,
+                                      [actie.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-line bg-white px-2.5 py-2 text-sm outline-none focus:border-green"
+                                >
+                                  {weekOptions.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                      {o.value === recommendedValue
+                                        ? " · aanbevolen"
+                                        : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : null}
+
+                            <PartnerSlotPicker
+                              partnerId={pid}
+                              soort={installatiePlan ? "installatie" : "schouw"}
+                              leadId={actie.leadId}
+                              projectId={actie.projectId || null}
+                              excludeProjectId={actie.projectId || null}
+                              showBest
+                              koppelId={
+                                installatiePlan
+                                  ? koppelKeuze[actie.id] || null
+                                  : null
+                              }
+                              lockBestToPartner={installatiePlan}
+                              afterIso={
+                                installatiePlan
+                                  ? actie.project?.schouw_at || null
+                                  : null
+                              }
+                              value={iso}
+                              onPartnerChange={(id) => {
+                                setPartnerKeuze((p) => ({
+                                  ...p,
+                                  [actie.id]: id,
+                                }));
+                                wisKeuze();
+                              }}
+                              onChange={(nextIso, slot) => {
+                                if (installatiePlan) {
+                                  setInstallatieAtKeuze((p) => {
+                                    if (!nextIso) {
+                                      const n = { ...p };
+                                      delete n[actie.id];
+                                      return n;
+                                    }
+                                    return { ...p, [actie.id]: nextIso };
+                                  });
+                                  if (slot?.koppel_id) {
+                                    setKoppelKeuze((p) => ({
+                                      ...p,
+                                      [actie.id]: slot.koppel_id as string,
+                                    }));
+                                    setKoppelNaamKeuze((p) => ({
+                                      ...p,
+                                      [actie.id]: slot.koppel_naam || "",
+                                    }));
+                                  } else if (!nextIso) {
+                                    setKoppelNaamKeuze((p) => {
+                                      const n = { ...p };
+                                      delete n[actie.id];
+                                      return n;
                                     });
                                   }
-                                }}
-                              />
-                            );
-                          })()}
-                        </div>
-                      </div>
+                                } else {
+                                  setSchouwAtKeuze((p) => {
+                                    if (!nextIso) {
+                                      const n = { ...p };
+                                      delete n[actie.id];
+                                      return n;
+                                    }
+                                    return { ...p, [actie.id]: nextIso };
+                                  });
+                                }
+                              }}
+                              disabled={busyPlan}
+                            />
+
+                            {installatiePlan && iso && koppelKeuze[actie.id] ? (
+                              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-green/30 bg-green-soft px-3 py-2.5">
+                                <Calendar className="size-4 shrink-0 text-green-dark" />
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                                    Geselecteerde afspraak
+                                  </p>
+                                  <p className="text-sm font-semibold capitalize text-ink">
+                                    Installatie – {gekozenDag} ·{" "}
+                                    {INSTALLATIE_BEZIG_TOT_LABEL}
+                                  </p>
+                                </div>
+                                <p className="inline-flex items-center gap-1.5 text-sm text-ink">
+                                  <Users className="size-4 text-green-dark" />
+                                  {koppelNaam || "Gekozen team"}
+                                </p>
+                                <div className="ml-auto flex gap-2">{actions}</div>
+                              </div>
+                            ) : iso ? (
+                              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-green/30 bg-green-soft px-3 py-2.5">
+                                <Calendar className="size-4 shrink-0 text-green-dark" />
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                                    Geselecteerde afspraak
+                                  </p>
+                                  <p className="text-sm font-semibold capitalize text-ink">
+                                    Schouw – {gekozenDag} · {gekozenTijd}
+                                  </p>
+                                </div>
+                                <div className="ml-auto flex gap-2">{actions}</div>
+                              </div>
+                            ) : (
+                              <div className="flex justify-end gap-2">{actions}</div>
+                            )}
+                          </div>
+                        );
+                      })()
                     ) : null}
                   </div>
                       ) : null

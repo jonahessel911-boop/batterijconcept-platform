@@ -22,6 +22,7 @@ import { factuurDisplayStatus } from "@/lib/factuur-betaling";
 import { formatInTimeZone } from "date-fns-tz";
 import { nl } from "date-fns/locale";
 import { appendStampedNotitie, parseProjectNotitieEntries } from "@/lib/lead-notitie";
+import { OpleverExtraBlok } from "@/components/crm/OpleverExtraBlok";
 import {
   CallRecordingPlayer,
   recordingHrefFromMeta,
@@ -4449,6 +4450,10 @@ export function ProjectPage() {
                             )
                           )}
                         </ul>
+                        <OpleverExtraBlok
+                          opleverFormulier={project.oplever_formulier}
+                          materiaalChecks={project.materiaal_checks}
+                        />
                       </div>
 
                       <div>
@@ -4506,7 +4511,8 @@ export function ProjectPage() {
                   ) : null}
 
                   {docsTab === "rapporten" ? (
-                    schouwFormulieren.length === 0 &&
+                    <>
+                    {schouwFormulieren.length === 0 &&
                     opleverFormulieren.length === 0 ? (
                       <p className="text-sm text-muted">
                         Nog geen schouw- of opleverformulier.
@@ -4573,7 +4579,12 @@ export function ProjectPage() {
                           })
                         )}
                       </ul>
-                    )
+                    )}
+                      <OpleverExtraBlok
+                        opleverFormulier={project.oplever_formulier}
+                        materiaalChecks={project.materiaal_checks}
+                      />
+                    </>
                   ) : null}
 
                   {docsTab === "bestanden" ? (

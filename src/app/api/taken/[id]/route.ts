@@ -98,14 +98,11 @@ export async function PATCH(
     }
     patch.afdeling = body.afdeling;
   }
-  if (body.categorie !== undefined) {
-    if (!isTaakCategorie(body.categorie)) {
-      return NextResponse.json(
-        { error: "Ongeldige categorie" },
-        { status: 400 }
-      );
-    }
-    patch.categorie = body.categorie;
+  if (body.categorie !== undefined && !isTaakCategorie(body.categorie)) {
+    return NextResponse.json(
+      { error: "Ongeldige categorie" },
+      { status: 400 }
+    );
   }
   if (body.verantwoordelijke_id !== undefined) {
     patch.verantwoordelijke_id = body.verantwoordelijke_id || null;

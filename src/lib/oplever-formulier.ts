@@ -48,7 +48,7 @@ export const OPLEVER_AKKOORD_TEKST =
 
 /** Planbord-soort + kop op het opleverformulier bij restpunten na installatie. */
 export const SERVICE_VV_INSTALLATIE = "Service - VV Installatie";
-export const VERVOLG_OPLEVERFORMULIER_LABEL = "Vervolg Opleverformulier";
+export const VERVOLG_OPLEVERFORMULIER_LABEL = "Vervolginstallatie";
 
 export type OpleverVervolgMateriaal = {
   id: string;
@@ -96,16 +96,25 @@ export type OpleverFormulierData = {
   /** data:image/png;base64,… */
   handtekeningDataUrl: string;
   opmerkingen: string;
-  /** Restpunt → serviceverzoek Vervolg Opleverformulier + BO-actie (bellen). */
+  /** Restwerk → vervolginstallatie op hetzelfde project, geen serviceverzoek. */
   vervolgNodig: boolean;
   vervolgActie: string;
-  /** Materiaal dat purchasing moet inkopen voor dit serviceverzoek. */
+  /** Materiaal dat purchasing moet inkopen voor de vervolginstallatie. */
   vervolgMaterialen: OpleverVervolgMateriaal[];
-  /** Voorgesteld / geboekt service-moment (ISO of datetime-local). */
+  /** Uren die backoffice reserveert voor de vervolginstallatie. */
+  vervolgUren: number | null;
+  /** Klant kan de installatie gebruiken tot de vervolgafspraak. */
+  vervolgOperationeel: boolean;
+  /** Oud service-moment. Nieuwe formulieren plannen dit niet meer. */
   vervolgAt: string;
   vervolgMonteurId: string;
   vervolgMonteurNaam: string;
   vervolgServiceVerzoekId?: string;
+};
+
+export type OpleverInstallatieAfspraak = {
+  at: string;
+  monteurNaam?: string | null;
 };
 
 /** Opgeslagen opleverdata zonder handtekening (te groot / niet nodig in CRM). */
@@ -119,9 +128,16 @@ export type OpleverFormulierSnapshot = {
   vervolgNodig: boolean;
   vervolgActie: string;
   vervolgMaterialen: OpleverVervolgMateriaal[];
+  vervolgUren: number | null;
+  vervolgOperationeel: boolean;
   vervolgAt: string;
   vervolgMonteurNaam: string;
   vervolgServiceVerzoekId?: string;
+  ingediendOp: string;
+  /** Eerdere opleverformulieren op dit project. */
+  geschiedenis: OpleverFormulierSnapshot[];
+  /** Eerdere installatie-afspraken, vóór een herplanning. */
+  afspraken: OpleverInstallatieAfspraak[];
 };
 
 export function snapshotOpleverFormulier(
@@ -137,12 +153,39 @@ export function snapshotOpleverFormulier(
     vervolgNodig: data.vervolgNodig === true,
     vervolgActie: data.vervolgActie.trim(),
     vervolgMaterialen: normalizeOpleverVervolgMaterialen(data.vervolgMaterialen),
+    vervolgUren:
+      data.vervolgUren != null && Number.isFinite(Number(data.vervolgUren))
+        ? Number(data.vervolgUren)
+        : null,
+    vervolgOperationeel: data.vervolgOperationeel === true,
     vervolgAt: data.vervolgAt.trim(),
     vervolgMonteurNaam: data.vervolgMonteurNaam.trim(),
+    ingediendOp: "",
+    geschiedenis: [],
+    afspraken: [],
     ...(data.vervolgServiceVerzoekId
       ? { vervolgServiceVerzoekId: data.vervolgServiceVerzoekId }
       : {}),
   };
+}
+
+function parseUren(raw: unknown): number | null {
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function parseAfspraken(raw: unknown): OpleverInstallatieAfspraak[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((row) => {
+      const r = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
+      const at = String(r.at || "").trim();
+      if (!at) return null;
+      const monteurNaam = String(r.monteurNaam || "").trim() || null;
+      return { at, monteurNaam };
+    })
+    .filter((row): row is OpleverInstallatieAfspraak => Boolean(row));
 }
 
 export function parseOpleverFormulierSnapshot(
@@ -165,10 +208,72 @@ export function parseOpleverFormulierSnapshot(
     vervolgNodig: o.vervolgNodig === true || o.vervolgNodig === "true",
     vervolgActie: String(o.vervolgActie || "").trim(),
     vervolgMaterialen: normalizeOpleverVervolgMaterialen(o.vervolgMaterialen),
+    vervolgUren: parseUren(o.vervolgUren),
+    vervolgOperationeel:
+      o.vervolgOperationeel === true || o.vervolgOperationeel === "true",
     vervolgAt: String(o.vervolgAt || "").trim(),
     vervolgMonteurNaam: String(o.vervolgMonteurNaam || "").trim(),
-    vervolgServiceVerzoekId: String(o.vervolgServiceVerzoekId || "").trim() || undefined,
+    vervolgServiceVerzoekId:
+      String(o.vervolgServiceVerzoekId || "").trim() || undefined,
+    ingediendOp: String(o.ingediendOp || "").trim(),
+    geschiedenis: Array.isArray(o.geschiedenis)
+      ? o.geschiedenis
+          .map((item) => parseOpleverFormulierSnapshot(item))
+          .filter((item): item is OpleverFormulierSnapshot => Boolean(item))
+          .map((item) => ({ ...item, geschiedenis: [] }))
+      : [],
+    afspraken: parseAfspraken(o.afspraken),
   };
+}
+
+/** Nieuw formulier bewaart het vorige formulier en de eerdere afspraken. */
+export function snapshotMetGeschiedenis(
+  data: OpleverFormulierData,
+  previousRaw: unknown
+): OpleverFormulierSnapshot {
+  const next = snapshotOpleverFormulier(data);
+  next.ingediendOp = new Date().toISOString();
+  const prev = parseOpleverFormulierSnapshot(previousRaw);
+  if (!prev) return next;
+  const { geschiedenis: ouder, ...rest } = prev;
+  next.geschiedenis = [...ouder, { ...rest, geschiedenis: [] }];
+  next.afspraken = prev.afspraken;
+  return next;
+}
+
+/** Vorige installatie-afspraak bewaren voordat de datum wordt verzet. */
+export function metGearchiveerdeAfspraak(
+  raw: unknown,
+  vorigeAt: string | null | undefined,
+  monteurNaam?: string | null
+): OpleverFormulierSnapshot | null {
+  const snap = parseOpleverFormulierSnapshot(raw);
+  if (!snap) return null;
+  const at = (vorigeAt || "").trim();
+  if (!at) return snap;
+  if (snap.afspraken.some((a) => a.at === at)) return snap;
+  return {
+    ...snap,
+    afspraken: [...snap.afspraken, { at, monteurNaam: monteurNaam?.trim() || null }],
+  };
+}
+
+/**
+ * Duur van een ingeplande vervolginstallatie.
+ * Alleen als de afspraak ná het formulier is gezet.
+ */
+export function vervolgInstallatieDuurMinuten(project: {
+  installatie_at?: string | null;
+  oplever_formulier?: unknown;
+}): number | null {
+  const snap = parseOpleverFormulierSnapshot(project.oplever_formulier);
+  if (!snap?.vervolgNodig || snap.vervolgUren == null) return null;
+  if (!project.installatie_at || !snap.ingediendOp) return null;
+  const afspraak = new Date(project.installatie_at).getTime();
+  const formulier = new Date(snap.ingediendOp).getTime();
+  if (!Number.isFinite(afspraak) || !Number.isFinite(formulier)) return null;
+  if (afspraak <= formulier) return null;
+  return Math.max(30, Math.round(snap.vervolgUren * 60));
 }
 
 /** Alleen de oplever-opmerking, niet de planningsnotitie van de installatie. */
@@ -205,6 +310,8 @@ export function emptyOpleverFormulier(
     vervolgNodig: false,
     vervolgActie: "",
     vervolgMaterialen: [],
+    vervolgUren: null,
+    vervolgOperationeel: false,
     vervolgAt: "",
     vervolgMonteurId: "",
     vervolgMonteurNaam: "",
@@ -240,15 +347,72 @@ export function validateOpleverFormulier(
   }
   if (data.vervolgNodig) {
     if (!data.vervolgActie.trim()) {
-      return "Beschrijf wat er nog gefixt moet worden";
+      return "Beschrijf wat er nog moet gebeuren";
     }
-    if (!data.vervolgAt.trim()) {
-      return "Kies datum en tijd voor het service-vervolg";
-    }
-    const at = new Date(data.vervolgAt.trim());
-    if (Number.isNaN(at.getTime())) {
-      return "Ongeldige datum/tijd voor het service-vervolg";
+    const uren = Number(data.vervolgUren);
+    if (!Number.isFinite(uren) || uren <= 0) {
+      return "Vul in hoeveel uur er gereserveerd moet worden";
     }
   }
   return null;
+}
+
+export type OpleverExtraWeergave = {
+  actie: string | null;
+  opmerking: string | null;
+  wanneer: string | null;
+  uren: number | null;
+  operationeel: boolean;
+  materialen: OpleverVervolgMateriaal[];
+  ontbrekendePunten: string[];
+};
+
+function zelfdeOpleverTekst(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .replace(/[/|\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const na = norm(a);
+  const nb = norm(b);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+
+/**
+ * Restpunt, extra materiaal of open opleverpunt uit de opgeslagen snapshot.
+ * Lege of dubbele opmerking (zelfde tekst als de vervolgactie) valt weg.
+ */
+export function opleverExtraWeergave(
+  raw: unknown
+): OpleverExtraWeergave | null {
+  const snap = parseOpleverFormulierSnapshot(raw);
+  if (!snap) return null;
+  const actie = snap.vervolgActie.trim();
+  const opmerkingRaw = snap.opmerkingen.trim();
+  const materialen = snap.vervolgMaterialen;
+  const showVervolg =
+    snap.vervolgNodig || Boolean(actie) || materialen.length > 0;
+  const opmerking =
+    opmerkingRaw && !zelfdeOpleverTekst(opmerkingRaw, actie)
+      ? opmerkingRaw
+      : "";
+  const checked = new Set(snap.afgevinkt);
+  const ontbrekendePunten =
+    snap.afgevinkt.length > 0
+      ? OPLEVER_PUNTEN.filter((p) => !checked.has(p.id)).map((p) => p.label)
+      : [];
+  if (!showVervolg && !opmerking && ontbrekendePunten.length === 0) {
+    return null;
+  }
+  return {
+    actie: showVervolg && actie ? actie : null,
+    opmerking: opmerking || null,
+    wanneer: showVervolg && snap.vervolgAt ? snap.vervolgAt : null,
+    uren: showVervolg ? snap.vervolgUren : null,
+    operationeel: showVervolg && snap.vervolgOperationeel,
+    materialen: showVervolg ? materialen : [],
+    ontbrekendePunten,
+  };
 }

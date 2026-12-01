@@ -3,7 +3,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InstallatiePartner, Project } from "@/types/database";
 import { recommendedSchouwWeekForProject } from "@/lib/backoffice-acties";
-import { formatDateTimeNl } from "@/lib/format";
+import { AMSTERDAM_TZ, formatDateTimeNl } from "@/lib/format";
+import {
+  INSTALLATIE_BEZIG_TOT_LABEL,
+} from "@/lib/planning-duur";
+import { formatInTimeZone } from "date-fns-tz";
+import { nl } from "date-fns/locale";
+import {
+  Building2,
+  Calendar,
+  CalendarRange,
+  Check,
+  Settings,
+  Users,
+  Wrench,
+} from "lucide-react";
 import {
   formatProjectSchouwWeek,
   isSchouwdagDefinitief,
@@ -166,6 +180,10 @@ export function ProjectAgendaAfspraakSection({
   const [partnerId, setPartnerId] = useState(
     project.installatie_partner_id || ""
   );
+  const [koppelId, setKoppelId] = useState(
+    project.installatie_koppel_id || ""
+  );
+  const [koppelNaam, setKoppelNaam] = useState("");
   const [notities, setNotities] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,6 +241,8 @@ export function ProjectAgendaAfspraakSection({
     if (project.installatie_partner_id) {
       setPartnerId(project.installatie_partner_id);
     }
+    setKoppelId(project.installatie_koppel_id || "");
+    setKoppelNaam("");
   }, [
     project.id,
     project.schouw_at,
@@ -231,6 +251,7 @@ export function ProjectAgendaAfspraakSection({
     project.installatie_at,
     project.service_at,
     project.installatie_partner_id,
+    project.installatie_koppel_id,
   ]);
 
   const schouwSelectOptions = useMemo(() => {
@@ -365,7 +386,8 @@ export function ProjectAgendaAfspraakSection({
           installatie_at: parsed.toISOString(),
           installatie_partner_id: partnerId,
           installatie_notities: notities.trim() || null,
-          installatie_koppel_id: project.installatie_koppel_id || undefined,
+          installatie_koppel_id:
+            koppelId || project.installatie_koppel_id || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -440,80 +462,76 @@ export function ProjectAgendaAfspraakSection({
           onSubmit={(e) => void submit(e)}
           className="space-y-3 border-b border-line px-4 py-4"
         >
-          <p className="text-xs text-muted">
-            {soort === "schouwdag" && isSchouwdagDefinitief(project)
-              ? "Pas datum en tijd van de schouw aan. De klant krijgt een mail ‘Wijziging schouwafspraak’."
-              : soort === "installatie" && project.installatie_at
-                ? "Pas datum en tijd van de installatie aan. De klant krijgt een mail ‘Wijziging installatieafspraak’."
-                : "Plan een schouw of installatie. Klant en installateur krijgen een bevestigingsmail."}
-          </p>
+          {soort === "installatie" ? null : (
+            <p className="text-xs text-muted">
+              {soort === "schouwdag" && isSchouwdagDefinitief(project)
+                ? "Pas datum en tijd van de schouw aan. De klant krijgt een mail ‘Wijziging schouwafspraak’."
+                : "Plan een schouw of service. Klant en installateur krijgen een bevestigingsmail."}
+            </p>
+          )}
 
-          <label className="block text-[10px] font-semibold uppercase text-muted">
-            Installateur
-            <select
-              value={partnerId}
-              onChange={(e) => setPartnerId(e.target.value)}
-              className="mt-1 w-full border border-line bg-white px-2.5 py-2 text-sm outline-none focus:border-green"
-            >
-              <option value="">Kies installateur…</option>
-              {partners.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.naam}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <fieldset>
-            <legend className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-              Type afspraak
-            </legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {(
-                [
-                  {
-                    id: "schouwweek" as const,
-                    label: "Schouwweek",
-                    hint: "Week selecteren",
-                  },
-                  {
-                    id: "schouwdag" as const,
-                    label: "Schouwdag",
-                    hint: "Datum + tijd",
-                  },
-                  {
-                    id: "installatie" as const,
-                    label: "Installatie",
-                    hint: "Datum + tijd",
-                  },
-                  {
-                    id: "service" as const,
-                    label: "Service",
-                    hint: "Datum + tijd",
-                  },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSoort(opt.id)}
-                  className={[
-                    "border px-3 py-2.5 text-left transition-colors",
-                    soort === opt.id
-                      ? "border-green bg-[#E6F7F5]"
-                      : "border-line bg-white hover:bg-wash",
-                  ].join(" ")}
+          <div className="grid gap-3 lg:grid-cols-[minmax(12rem,16rem)_1fr] lg:items-end">
+            <label className="block text-[11px] font-semibold text-ink">
+              Installateur
+              <span className="mt-1.5 flex h-10 items-center gap-2 rounded-lg border border-line bg-white px-2.5">
+                <Building2 className="size-4 shrink-0 text-muted" />
+                <select
+                  value={partnerId}
+                  onChange={(e) => {
+                    setPartnerId(e.target.value);
+                    if (soort === "installatie") {
+                      setKoppelId("");
+                      setKoppelNaam("");
+                      setInstallatieAtIso(null);
+                    }
+                  }}
+                  className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
                 >
-                  <span className="block text-sm font-semibold text-ink">
-                    {opt.label}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] text-muted">
-                    {opt.hint}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </fieldset>
+                  <option value="">Kies installateur…</option>
+                  {partners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.naam}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
+
+            <fieldset>
+              <legend className="text-[11px] font-semibold text-ink">
+                Type afspraak
+              </legend>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["schouwweek", "Schouwweek", CalendarRange],
+                    ["schouwdag", "Schouwdag", Calendar],
+                    ["installatie", "Installatie", Wrench],
+                    ["service", "Service", Settings],
+                  ] as const
+                ).map(([id, label, Icon]) => {
+                  const active = soort === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSoort(id)}
+                      className={[
+                        "inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium",
+                        active
+                          ? "border-green bg-green-soft text-green-dark"
+                          : "border-line bg-white text-ink hover:bg-wash",
+                      ].join(" ")}
+                    >
+                      <Icon className="size-4" />
+                      {label}
+                      {active ? <Check className="size-3.5" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </div>
 
           {soort === "schouwweek" ? (
             <label className="block text-[10px] font-semibold uppercase text-muted">
@@ -559,14 +577,25 @@ export function ProjectAgendaAfspraakSection({
               projectId={project.id}
               excludeProjectId={project.id}
               showBest
+              koppelId={koppelId || null}
               lockBestToPartner={Boolean(project.schouw_at)}
               afterIso={project.schouw_at || null}
               value={installatieAtIso}
               onPartnerChange={(pid) => {
                 setPartnerId(pid);
                 setInstallatieAtIso(null);
+                setKoppelId("");
+                setKoppelNaam("");
               }}
-              onChange={setInstallatieAtIso}
+              onChange={(iso, slot) => {
+                setInstallatieAtIso(iso);
+                if (slot?.koppel_id) {
+                  setKoppelId(slot.koppel_id);
+                  setKoppelNaam(slot.koppel_naam || "");
+                } else if (!iso) {
+                  setKoppelNaam("");
+                }
+              }}
               disabled={busy}
             />
           ) : null}
@@ -584,48 +613,85 @@ export function ProjectAgendaAfspraakSection({
             </label>
           ) : null}
 
-          <label className="block text-[10px] font-semibold uppercase text-muted">
+          <label className="block text-[11px] font-semibold text-ink">
             Notities (optioneel)
             <textarea
               value={notities}
               onChange={(e) => setNotities(e.target.value)}
               rows={2}
-              placeholder="Bijv. meterkast, parkeerplek…"
-              className="mt-1 w-full border border-line bg-white px-2.5 py-2 text-sm outline-none focus:border-green"
+              placeholder="Bijv. meterkast, parkeerplek, extra materiaal…"
+              className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-green"
             />
           </label>
 
           {error ? <p className="text-sm text-[#C45A12]">{error}</p> : null}
           {okMsg ? <p className="text-sm text-green-dark">{okMsg}</p> : null}
 
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="border border-line px-3 py-2 text-xs font-semibold text-ink hover:bg-wash"
-            >
-              Annuleren
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !partnerId}
-              className="bg-green px-3 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-            >
-              {busy
-                ? "Bezig…"
-                : soort === "schouwweek"
-                  ? "Schouwweek inplannen"
-                  : soort === "schouwdag"
-                    ? isSchouwdagDefinitief(project)
-                      ? "Schouwdag wijzigen en klant mailen"
-                      : "Schouwdag inplannen"
-                    : soort === "service"
-                      ? "Service inplannen"
-                      : project.installatie_at
-                        ? "Installatie wijzigen en klant mailen"
-                        : "Installatie inplannen"}
-            </button>
-          </div>
+          {(() => {
+            const submitLabel = busy
+              ? "Bezig…"
+              : soort === "schouwweek"
+                ? "Schouwweek inplannen"
+                : soort === "schouwdag"
+                  ? isSchouwdagDefinitief(project)
+                    ? "Schouwdag wijzigen en klant mailen"
+                    : "Schouwdag inplannen"
+                  : soort === "service"
+                    ? "Service inplannen"
+                    : project.installatie_at
+                      ? "Installatie wijzigen en klant mailen"
+                      : "Installatie inplannen";
+            const actions = (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-ink hover:bg-wash"
+                >
+                  Annuleren
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !partnerId}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-green px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {soort === "installatie" ? (
+                    <Calendar className="size-4" />
+                  ) : null}
+                  {submitLabel}
+                </button>
+              </>
+            );
+            const gekozenDag = installatieAtIso
+              ? formatInTimeZone(
+                  new Date(installatieAtIso),
+                  AMSTERDAM_TZ,
+                  "EEEE d MMMM",
+                  { locale: nl }
+                )
+              : "";
+            if (soort === "installatie" && installatieAtIso && koppelNaam) {
+              return (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-green/30 bg-green-soft px-3 py-2.5">
+                  <Calendar className="size-4 shrink-0 text-green-dark" />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                      Geselecteerde afspraak
+                    </p>
+                    <p className="text-sm font-semibold capitalize text-ink">
+                      Installatie – {gekozenDag} · {INSTALLATIE_BEZIG_TOT_LABEL}
+                    </p>
+                  </div>
+                  <p className="inline-flex items-center gap-1.5 text-sm text-ink">
+                    <Users className="size-4 text-green-dark" />
+                    {koppelNaam}
+                  </p>
+                  <div className="ml-auto flex gap-2">{actions}</div>
+                </div>
+              );
+            }
+            return <div className="flex justify-end gap-2 pt-1">{actions}</div>;
+          })()}
         </form>
       ) : null}
 

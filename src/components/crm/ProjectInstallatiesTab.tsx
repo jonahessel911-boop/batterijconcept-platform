@@ -13,6 +13,7 @@ import {
   isVideoInstallatie,
 } from "@/lib/project-documenten";
 import { medewerkerNaamVanProject } from "@/lib/project-medewerker";
+import { parseOpleverFormulierSnapshot } from "@/lib/oplever-formulier";
 import { AdresSatellietKaart } from "@/components/installatie/AdresSatellietKaart";
 
 type Props = {
@@ -149,8 +150,8 @@ export function ProjectInstallatiesTab({
     return docs[docs.length - 1] || null;
   }, [fotos]);
 
-  const opleverDoc = useMemo(() => {
-    const docs = fotos
+  const opleverDocs = useMemo(() => {
+    return fotos
       .filter(
         (f) =>
           isOpleveringsrapportBewijs(
@@ -162,8 +163,11 @@ export function ProjectInstallatiesTab({
       .sort((a, b) =>
         String(a.created_at || "").localeCompare(String(b.created_at || ""))
       );
-    return docs[docs.length - 1] || null;
   }, [fotos]);
+  const opleverSnap = useMemo(
+    () => parseOpleverFormulierSnapshot(project.oplever_formulier),
+    [project.oplever_formulier]
+  );
 
   const batterijFoto = useMemo(() => {
     const docs = fotos.filter((f) => isFotoBatterij(f.omschrijving) && f.url);
@@ -285,6 +289,14 @@ export function ProjectInstallatiesTab({
               {project.installatie_voltooid_at
                 ? ` · voltooid ${formatDateShort(project.installatie_voltooid_at)}`
                 : ""}
+              {(opleverSnap?.afspraken || []).length > 0 ? (
+                <span className="mt-1 block text-muted">
+                  Eerder:{" "}
+                  {opleverSnap!.afspraken
+                    .map((a) => formatDateTimeNl(a.at))
+                    .join(" · ")}
+                </span>
+              ) : null}
             </dd>
           </div>
         </dl>
@@ -361,15 +373,20 @@ export function ProjectInstallatiesTab({
                 Geen installatievideo
               </span>
             )}
-            {opleverDoc?.url ? (
-              <a
-                href={opleverDoc.url}
-                target="_blank"
-                rel="noreferrer"
-                className="border border-line bg-wash px-3 py-2 text-sm font-semibold text-ink hover:bg-white"
-              >
-                Opleverformulier
-              </a>
+            {opleverDocs.length > 0 ? (
+              opleverDocs.map((doc, i) => (
+                <a
+                  key={doc.id || doc.url}
+                  href={doc.url!}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="border border-line bg-wash px-3 py-2 text-sm font-semibold text-ink hover:bg-white"
+                >
+                  {opleverDocs.length > 1
+                    ? `Opleverformulier ${i + 1}`
+                    : "Opleverformulier"}
+                </a>
+              ))
             ) : (
               <span className="border border-dashed border-line px-3 py-2 text-sm text-muted">
                 Geen opleverformulier

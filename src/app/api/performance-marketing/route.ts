@@ -7,8 +7,10 @@ import { AMSTERDAM_TZ } from "@/lib/format";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { fetchAllRows } from "@/lib/supabase-fetch-all";
 import {
+  afspraakTeltInMarketing,
   buildMarketingRapportage,
   defaultMarketingRange,
+  filterNettoMarketingOffertes,
   type MarketingAfspraak,
   type MarketingLead,
   type MarketingMetaRow,
@@ -99,7 +101,7 @@ export async function GET(req: NextRequest) {
           sb
             .from("leads")
             .select(
-              "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander"
+              "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander, status"
             )
             .gte("created_at", fromIso)
             .lte("created_at", toIso)
@@ -170,9 +172,14 @@ export async function GET(req: NextRequest) {
         }),
       ]);
 
+    const afsprakenNetto = afspraken.filter((a) =>
+      afspraakTeltInMarketing(a.status)
+    );
+    const offertesNetto = await filterNettoMarketingOffertes(sb, offertes);
+
     const leadIdsNeeded = new Set([
-      ...offertes.map((o) => o.lead_id),
-      ...afspraken.map((a) => a.lead_id),
+      ...offertesNetto.map((o) => o.lead_id),
+      ...afsprakenNetto.map((a) => a.lead_id),
     ]);
     const known = new Set(leadsInRange.map((l) => l.id));
     const missing = [...leadIdsNeeded].filter((id) => !known.has(id));
@@ -182,7 +189,7 @@ export async function GET(req: NextRequest) {
       const { data } = await sb
         .from("leads")
         .select(
-          "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander"
+          "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander, status"
         )
         .in("id", chunk);
       extraLeads.push(...((data || []) as MarketingLead[]));
@@ -202,8 +209,8 @@ export async function GET(req: NextRequest) {
       startYmd: from,
       endYmd: to,
       leads,
-      offertes,
-      afspraken,
+      offertes: offertesNetto,
+      afspraken: afsprakenNetto,
       metaSpend: [...metaSpendFinal, ...tiktok.rows],
       metaConfigured: cfg.ok,
       metaLeadsFromApi: liveCampLeads > 0,

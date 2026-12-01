@@ -3,7 +3,7 @@
  * - Ochtend 08–12: schouw (30m) of één installatie (4u)
  * - 12–13: pauze / reistijd (geen slots)
  * - Middag 13–17: schouw (30m) of één installatie (4u)
- * Max. 1 installatie per dag (ochtend of middag, niet allebei).
+ * Max. 1 installatie per team per dag (ochtend of middag, niet allebei).
  */
 import {
   addDays,
@@ -48,7 +48,7 @@ export const PARTNER_VENSTER_BOUNDS: Record<
 
 export const DEFAULT_PARTNER_REISTIJD_BUFFER_MIN = 30;
 
-/** Max. installaties per partner per kalenderdag. */
+/** Max. installaties per team (koppel) per kalenderdag. */
 export const MAX_INSTALLATIES_PER_DAG = 1;
 
 export type BusySlot = {
@@ -287,7 +287,8 @@ export function generatePartnerDaySlots(opts: {
           : 0;
       const blockedVenster = blocked.has(venster);
       const dagVol =
-        opts.soort === "installatie" && instOpDag >= MAX_INSTALLATIES_PER_DAG;
+        opts.soort === "installatie" &&
+        instOpDag >= capaciteit * MAX_INSTALLATIES_PER_DAG;
       const busy =
         opts.soort === "installatie"
           ? blockedVenster || occupancy >= capaciteit || dagVol
@@ -295,7 +296,7 @@ export function generatePartnerDaySlots(opts: {
       const reason = !busy
         ? undefined
         : dagVol
-          ? "Max. 1 installatie per dag"
+          ? "Max. 1 installatie per team per dag"
           : "Bezet of afgeblokt";
       slots.push({
         start: startUtc,

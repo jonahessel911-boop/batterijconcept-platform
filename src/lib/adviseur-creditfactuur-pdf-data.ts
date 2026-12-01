@@ -37,21 +37,15 @@ export async function enrichCreditRegels(
   regels: {
     bedrag: number;
     omschrijving: string | null;
-    factuur_id: string;
+    factuur_id: string | null;
     lead_id?: string | null;
   }[]
 ) {
-  const factuurIds = regels.map((r) => r.factuur_id).filter(Boolean);
+  const factuurIds = regels
+    .map((r) => r.factuur_id)
+    .filter((id): id is string => Boolean(id));
   if (factuurIds.length === 0) {
-    return regels.map((r) => ({
-      lead_naam: null as string | null,
-      offerte_nummer: null as string | null,
-      project_nummer: null as string | null,
-      klant_factuur_nummer: null as string | null,
-      fee: Number(r.bedrag || 0),
-      betaald_op: null as string | null,
-      omschrijving: r.omschrijving,
-    }));
+    return regels.map((r) => metaVanOmschrijving(r));
   }
 
   const { data: facs } = await sb
@@ -126,14 +120,15 @@ export async function enrichCreditRegels(
   );
 
   return regels.map((r) => {
-    const fac = facMap.get(r.factuur_id);
+    const fac = r.factuur_id ? facMap.get(r.factuur_id) : undefined;
+    const parsed = metaVanOmschrijving(r);
     const project_nummer =
       (fac?.offerte_id && projectByOfferte.get(fac.offerte_id)) ||
       (fac?.lead_id && projectByLead.get(fac.lead_id)) ||
-      null;
+      parsed.project_nummer;
     return {
       lead_naam: fac?.lead_naam || null,
-      offerte_nummer: fac?.offerte_nummer || null,
+      offerte_nummer: fac?.offerte_nummer || parsed.offerte_nummer,
       project_nummer,
       klant_factuur_nummer: fac?.factuur_nummer || null,
       fee: Number(r.bedrag || 0),
@@ -141,6 +136,24 @@ export async function enrichCreditRegels(
       omschrijving: r.omschrijving,
     };
   });
+}
+
+function metaVanOmschrijving(r: {
+  bedrag: number;
+  omschrijving: string | null;
+}) {
+  const oms = r.omschrijving || "";
+  const offerte = oms.match(/Offerte\s+([A-Z0-9][A-Z0-9\-_/]*)/i)?.[1] || null;
+  const project = oms.match(/Project\s+([A-Z0-9][A-Z0-9\-_/]*)/i)?.[1] || null;
+  return {
+    lead_naam: null as string | null,
+    offerte_nummer: offerte,
+    project_nummer: project,
+    klant_factuur_nummer: null as string | null,
+    fee: Number(r.bedrag || 0),
+    betaald_op: null as string | null,
+    omschrijving: r.omschrijving,
+  };
 }
 
 export async function buildAdviseurCreditPdfBytes(

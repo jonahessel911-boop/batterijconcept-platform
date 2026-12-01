@@ -1214,6 +1214,14 @@ export async function PATCH(
           next[k] = v;
         }
       }
+      const { inkoopBestellingGeblokkeerd, INKOOP_FASE_BLOKKADE_MELDING } =
+        await import("@/lib/schouw-offerte-fase");
+      if (inkoopBestellingGeblokkeerd(prev, next)) {
+        return NextResponse.json(
+          { error: INKOOP_FASE_BLOKKADE_MELDING },
+          { status: 409 }
+        );
+      }
       patch.materiaal_checks = next;
     }
 

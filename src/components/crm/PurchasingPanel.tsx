@@ -2,11 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { FileText, Search, ShoppingCart } from "lucide-react";
+import { FileText, Search } from "lucide-react";
 import { formatEuro, formatSlotLabelNl } from "@/lib/format";
 import {
-  INKOOP_BESTEL_BEVESTIGING_KEY,
-  INKOOP_BESTEL_BEVESTIGING_TEKST,
   INKOOP_LEVERANCIER,
   INKOOP_LEVERANCIER_STATUS_LABEL,
   type InkoopLeverancierStatus,
@@ -14,6 +12,7 @@ import {
 } from "@/lib/project-inkoop-checklist";
 import { bestelDeadlineVoorInstallatie } from "@/lib/inkoop-sla";
 import { apexProductUrl } from "@/lib/apex-product-url";
+import { apexCartUrl, type ApexVoorraadItem } from "@/lib/apex-voorraad";
 import { inkoopProductImageFor } from "@/lib/inkoop-product-images";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,7 +45,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { PurchasingShop } from "./PurchasingShop";
 import type {
   PurchasingDesk,
   PurchasingOrder,
@@ -236,13 +234,14 @@ export function PurchasingPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
-  const [mainTab, setMainTab] = useState<"overzicht" | "winkel">("overzicht");
   const [desk, setDesk] = useState<Desk>("bestellen");
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [shopProjectId, setShopProjectId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [autoSwitched, setAutoSwitched] = useState(false);
+  const [voorraadByKey, setVoorraadByKey] = useState<
+    Record<string, ApexVoorraadItem>
+  >({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -551,6 +550,19 @@ export function PurchasingPanel() {
     key: string,
     status: InkoopRegelStatus
   ) {
+    if (
+      order.fase_afwijking &&
+      (status === "besteld" || status === "geleverd")
+    ) {
+      const current = order.items.find((i) => i.key === key);
+      if (
+        current &&
+        (current.status === "te_kopen" || current.status === "geannuleerd")
+      ) {
+        setError(order.fase_afwijking.melding);
+        return;
+      }
+    }
     setBusyKey(`${order.id}:${key}`);
     setError(null);
     setOkMsg(null);
@@ -572,6 +584,16 @@ export function PurchasingPanel() {
     status: InkoopRegelStatus,
     leverancierStatus?: InkoopLeverancierStatus
   ) {
+    if (
+      order.fase_afwijking &&
+      (status === "besteld" || status === "geleverd") &&
+      order.items.some(
+        (i) => i.status === "te_kopen" || i.status === "geannuleerd"
+      )
+    ) {
+      setError(order.fase_afwijking.melding);
+      return;
+    }
     setBusyKey(`${order.id}:all`);
     setError(null);
     setOkMsg(null);
@@ -597,74 +619,101 @@ export function PurchasingPanel() {
     }
   }
 
-  async function checkoutFromShop(input: {
-    order: PurchasingOrder;
-    itemKeys: string[];
-    klantNaam: string;
-    leveradres: string;
-    leverdatumYmd: string;
-    leverancierStatus: InkoopLeverancierStatus;
-    handtekening: string;
-    bevestigd: boolean;
-  }) {
-    if (!input.bevestigd) {
-      setError("Bevestig dat je het schouwrapport en de inkoop hebt doorgenomen.");
-      return;
-    }
-    if (!input.handtekening) {
-      setError("Zet je krabbel om de bestelling te plaatsen.");
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.leverdatumYmd)) {
-      setError("Vul een geldige leverdatum in.");
-      return;
-    }
-    setBusyKey(`${input.order.id}:checkout`);
+  async function laadVoorraad(order: PurchasingOrder) {
+    const lines = order.items.filter((item) => item.status === "te_kopen");
+    if (lines.length === 0) return [] as ApexVoorraadItem[];
+    const res = await fetch("/api/inkoop/voorraad", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: lines.map((item) => ({
+          key: item.key,
+          sku: item.sku,
+          label: item.label,
+        })),
+      }),
+    });
+    const data = (await res.json()) as {
+      error?: string;
+      items?: ApexVoorraadItem[];
+    };
+    if (!res.ok) throw new Error(data.error || "Voorraadcheck mislukt");
+    const items = data.items || [];
+    setVoorraadByKey((prev) => {
+      const next = { ...prev };
+      for (const item of items) next[item.key] = item;
+      return next;
+    });
+    return items;
+  }
+
+  async function checkVoorraad(order: PurchasingOrder) {
+    setBusyKey(`${order.id}:voorraad`);
     setError(null);
     setOkMsg(null);
     try {
-      const keys = new Set(input.itemKeys);
-      const nextChecks: Record<string, InkoopRegelStatus | string> = {};
-      for (const item of input.order.items) {
-        nextChecks[item.key] =
-          item.status === "geannuleerd"
-            ? "geannuleerd"
-            : keys.has(item.key)
-              ? "besteld"
-              : item.status;
+      const items = await laadVoorraad(order);
+      const uit = items.filter((item) => item.available === false);
+      const onbekend = items.filter((item) => item.available == null);
+      if (uit.length > 0) {
+        setError(
+          `Niet op voorraad bij Apex: ${uit.map((item) => item.naam).join(", ")}.`
+        );
+        return;
       }
-      nextChecks[INKOOP_BESTEL_BEVESTIGING_KEY] = JSON.stringify({
-        at: new Date().toISOString(),
-        klant: input.klantNaam.trim(),
-        leveradres: input.leveradres.trim(),
-        tekst: INKOOP_BESTEL_BEVESTIGING_TEKST,
-        handtekening: input.handtekening,
-      });
-      await persistChecks(input.order, nextChecks, {
-        reload: true,
-        leverdatumYmd: input.leverdatumYmd,
-        leverancierStatus: input.leverancierStatus,
-      });
-      if (input.leveradres.trim() && input.leveradres.trim() !== input.order.leveradres) {
-        await fetch(`/api/projecten/${input.order.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ leveradres: input.leveradres.trim() }),
-        }).catch(() => null);
+      if (onbekend.length > 0) {
+        setError(
+          `Voorraad niet te controleren: ${onbekend.map((item) => item.naam).join(", ")}.`
+        );
+        return;
       }
-      setMainTab("overzicht");
-      setDesk("onderweg");
+      setOkMsg("Alles op voorraad bij Apex.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Bestellen mislukt");
+      setError(e instanceof Error ? e.message : "Voorraadcheck mislukt");
     } finally {
       setBusyKey(null);
     }
   }
 
-  function openWinkel(orderId: string) {
-    setShopProjectId(orderId);
-    setMainTab("winkel");
-    setOpenId(null);
+  async function stuurNaarApex(order: PurchasingOrder) {
+    if (order.fase_afwijking) {
+      setError(order.fase_afwijking.melding);
+      return;
+    }
+    const lines = order.items.filter((item) => item.status === "te_kopen");
+    if (lines.length === 0) return;
+    setBusyKey(`${order.id}:apex`);
+    setError(null);
+    setOkMsg(null);
+    try {
+      const items = await laadVoorraad(order);
+      const byKey = new Map(items.map((item) => [item.key, item]));
+      const url = apexCartUrl(
+        lines.map((line) => ({
+          variantId: byKey.get(line.key)?.variantId || null,
+          aantal: line.aantal,
+        }))
+      );
+      const ontbrekend = lines.filter((line) => !byKey.get(line.key)?.variantId);
+      if (!url) {
+        setError("Geen Apex-producten gevonden om te versturen.");
+        return;
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+      if (ontbrekend.length > 0) {
+        setError(
+          `Niet meegestuurd, product onbekend bij Apex: ${ontbrekend
+            .map((line) => byKey.get(line.key)?.naam || line.label)
+            .join(", ")}.`
+        );
+        return;
+      }
+      setOkMsg("Alle producten staan in één bestelling bij Apex.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Versturen naar Apex mislukt");
+    } finally {
+      setBusyKey(null);
+    }
   }
 
   const openOrder = useMemo(
@@ -694,36 +743,21 @@ export function PurchasingPanel() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {mainTab === "overzicht" ? (
-                <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    type="search"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder="Zoek project of klant…"
-                    className="w-56 pl-8"
-                  />
-                </div>
-              ) : null}
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Zoek project of klant…"
+                  className="w-56 pl-8"
+                />
+              </div>
               <Button type="button" variant="outline" onClick={() => void load()}>
                 Vernieuwen
               </Button>
             </div>
           </div>
-          <Tabs
-            value={mainTab}
-            onValueChange={(id) => setMainTab(id as "overzicht" | "winkel")}
-            className="mt-2"
-          >
-            <TabsList>
-              <TabsTrigger value="overzicht">Overzicht</TabsTrigger>
-              <TabsTrigger value="winkel">
-                Winkel
-                <ShoppingCart className="size-3.5" />
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
         </CardHeader>
         {wfForecast ? (
           <CardContent className="grid gap-3 border-b py-4 sm:grid-cols-2">
@@ -765,17 +799,7 @@ export function PurchasingPanel() {
         </p>
       )}
 
-      {mainTab === "winkel" ? (
-        <PurchasingShop
-          orders={orders}
-          selectedId={shopProjectId}
-          onSelectId={setShopProjectId}
-          leverancier={leverancier}
-          busy={Boolean(busyKey?.endsWith(":checkout"))}
-          onCheckout={checkoutFromShop}
-        />
-      ) : (
-        <Card className="bg-white shadow-none">
+      <Card className="bg-white shadow-none">
           <CardHeader className="border-b pb-3">
             <Tabs
               value={desk}
@@ -858,6 +882,11 @@ export function PurchasingPanel() {
                           <p className="font-medium">
                             {order.project_nummer || "Project"}
                           </p>
+                          {order.fase_afwijking ? (
+                            <p className="text-[11px] font-medium leading-snug text-[#C45A12]">
+                              {order.fase_afwijking.regel}
+                            </p>
+                          ) : null}
                           {order.offerte_nummer ? (
                             <p className="text-xs text-muted-foreground">
                               {order.offerte_nummer}
@@ -925,7 +954,6 @@ export function PurchasingPanel() {
             )}
           </CardContent>
         </Card>
-      )}
 
       <Sheet
         open={Boolean(openOrder)}
@@ -972,6 +1000,11 @@ export function PurchasingPanel() {
                     {openOrder.inkoop_extra_notities}
                   </p>
                 ) : null}
+                {openOrder.fase_afwijking ? (
+                  <p className="text-[11px] font-medium leading-snug text-[#C45A12]">
+                    {openOrder.fase_afwijking.regel}
+                  </p>
+                ) : null}
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -1007,6 +1040,25 @@ export function PurchasingPanel() {
                                 <p className={cancelled ? "line-through" : "font-medium"}>
                                   {foto?.naam || item.label}
                                 </p>
+                                {voorraadByKey[item.key] ? (
+                                  <p
+                                    className={
+                                      voorraadByKey[item.key].available === true
+                                        ? "text-[11px] text-green-dark"
+                                        : voorraadByKey[item.key].available ===
+                                            false
+                                          ? "text-[11px] font-medium text-[#C45A12]"
+                                          : "text-[11px] text-muted-foreground"
+                                    }
+                                  >
+                                    {voorraadByKey[item.key].available === true
+                                      ? "Op voorraad"
+                                      : voorraadByKey[item.key].available ===
+                                          false
+                                        ? "Niet op voorraad"
+                                        : "Voorraad onbekend"}
+                                  </p>
+                                ) : null}
                                 <p className="text-xs text-muted-foreground">
                                   {item.sku || "—"} · {item.status}
                                 </p>
@@ -1039,7 +1091,12 @@ export function PurchasingPanel() {
                                 size="sm"
                                 value={item.status}
                                 disabled={
-                                  busyKey === `${openOrder.id}:${item.key}`
+                                  busyKey === `${openOrder.id}:${item.key}` ||
+                                  Boolean(
+                                    openOrder.fase_afwijking &&
+                                      (item.status === "te_kopen" ||
+                                        item.status === "geannuleerd")
+                                  )
                                 }
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={(e) =>
@@ -1070,13 +1127,30 @@ export function PurchasingPanel() {
               </div>
               <SheetFooter>
                 {isOpenInkoop(openOrder) ? (
-                  <Button
-                    type="button"
-                    onClick={() => openWinkel(openOrder.id)}
-                  >
-                    <ShoppingCart />
-                    Bestellen in winkel
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busyKey === `${openOrder.id}:voorraad`}
+                      onClick={() => void checkVoorraad(openOrder)}
+                    >
+                      {busyKey === `${openOrder.id}:voorraad`
+                        ? "Voorraad checken…"
+                        : "Voorraad checken"}
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={
+                        Boolean(openOrder.fase_afwijking) ||
+                        busyKey === `${openOrder.id}:apex`
+                      }
+                      onClick={() => void stuurNaarApex(openOrder)}
+                    >
+                      {busyKey === `${openOrder.id}:apex`
+                        ? "Bezig…"
+                        : "Alles naar Apex"}
+                    </Button>
+                  </>
                 ) : null}
                 {openOrder.inkoop_leverancier_status === "op_krediet" ? (
                   <Button

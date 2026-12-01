@@ -29,9 +29,9 @@ export async function GET(
     const sb = getSupabaseAdmin();
     const scope = await resolveOwnJobsScope(session);
     const SELECT_FULL =
-      "id, project_nummer, titel, status, schouw_at, schouw_jaar, schouw_week, schouw_notities, installatie_at, installatie_notities, notities, monteur, installatie_partner_id, installatie_teamgenoot_id, installatie_koppel_id, offerte_id, materiaal_checks, startdatum, opleverdatum, created_at, leads(naam, telefoon, email, postcode, huisnummer, toevoeging, straat, plaats, lead_number), offertes(offerte_regels(omschrijving, aantal))";
+      "id, project_nummer, titel, status, schouw_at, schouw_jaar, schouw_week, schouw_notities, installatie_at, installatie_notities, notities, monteur, installatie_partner_id, installatie_teamgenoot_id, installatie_koppel_id, offerte_id, materiaal_checks, oplever_formulier, startdatum, opleverdatum, created_at, leads(naam, telefoon, email, postcode, huisnummer, toevoeging, straat, plaats, lead_number), offertes(offerte_regels(omschrijving, aantal))";
     const SELECT_NO_KOPPEL =
-      "id, project_nummer, titel, status, schouw_at, schouw_jaar, schouw_week, schouw_notities, installatie_at, installatie_notities, notities, monteur, installatie_partner_id, installatie_teamgenoot_id, offerte_id, materiaal_checks, startdatum, opleverdatum, created_at, leads(naam, telefoon, email, postcode, huisnummer, toevoeging, straat, plaats, lead_number), offertes(offerte_regels(omschrijving, aantal))";
+      "id, project_nummer, titel, status, schouw_at, schouw_jaar, schouw_week, schouw_notities, installatie_at, installatie_notities, notities, monteur, installatie_partner_id, installatie_teamgenoot_id, offerte_id, materiaal_checks, oplever_formulier, startdatum, opleverdatum, created_at, leads(naam, telefoon, email, postcode, huisnummer, toevoeging, straat, plaats, lead_number), offertes(offerte_regels(omschrijving, aantal))";
     let q = sb
       .from("projecten")
       .select(SELECT_FULL)

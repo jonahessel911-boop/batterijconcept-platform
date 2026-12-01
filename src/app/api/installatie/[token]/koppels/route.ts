@@ -38,13 +38,42 @@ async function assertMonteurVanPartner(
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("installatie_partner_teamgenoten")
-    .select("id")
+    .select("id, naam")
     .eq("id", monteurId)
     .eq("partner_id", partnerId)
     .maybeSingle();
   if (error) throw error;
   if (!data) return "Monteur hoort niet bij deze partner";
   return null;
+}
+
+/** Een monteur mag maar in één actief koppel zitten. */
+async function assertMonteurVrij(
+  partnerId: string,
+  monteurId: string | null,
+  exceptKoppelId: string | null
+): Promise<string | null> {
+  if (!monteurId) return null;
+  const sb = getSupabaseAdmin();
+  const [{ data: monteur }, { data: koppels, error }] = await Promise.all([
+    sb
+      .from("installatie_partner_teamgenoten")
+      .select("naam")
+      .eq("id", monteurId)
+      .maybeSingle(),
+    sb
+      .from("installatie_partner_koppels")
+      .select("id, naam, monteur_1_id, monteur_2_id")
+      .eq("partner_id", partnerId)
+      .eq("actief", true)
+      .or(`monteur_1_id.eq.${monteurId},monteur_2_id.eq.${monteurId}`),
+  ]);
+  if (error) throw error;
+  const other = (koppels || []).find((k) => k.id !== exceptKoppelId);
+  if (!other) return null;
+  const wie = (monteur?.naam || "").trim() || "Deze monteur";
+  const waar = (other.naam || "").trim() || "een ander koppel";
+  return `${wie} zit al in ${waar}`;
 }
 
 /** GET — lijst koppels */
@@ -148,6 +177,8 @@ export async function POST(
     for (const id of [m1, m2]) {
       const err = await assertMonteurVanPartner(partner.id, id);
       if (err) return NextResponse.json({ error: err }, { status: 400 });
+      const bezet = await assertMonteurVrij(partner.id, id, null);
+      if (bezet) return NextResponse.json({ error: bezet }, { status: 409 });
     }
 
     let sterren: number | null = null;
@@ -266,20 +297,52 @@ export async function PATCH(
       if (err) return NextResponse.json({ error: err }, { status: 400 });
       patch.monteur_2_id = m2;
     }
+    if (typeof body.actief === "boolean") patch.actief = body.actief;
 
-    const m1 =
+    const sb = getSupabaseAdmin();
+    const { data: current, error: currentErr } = await sb
+      .from("installatie_partner_koppels")
+      .select("id, monteur_1_id, monteur_2_id, actief")
+      .eq("id", id)
+      .eq("partner_id", partner.id)
+      .maybeSingle();
+    if (currentErr) throw currentErr;
+    if (!current) {
+      return NextResponse.json({ error: "Koppel niet gevonden" }, { status: 404 });
+    }
+
+    const nextM1 =
       "monteur_1_id" in patch
         ? (patch.monteur_1_id as string | null)
-        : undefined;
-    const m2 =
+        : (current.monteur_1_id as string | null);
+    const nextM2 =
       "monteur_2_id" in patch
         ? (patch.monteur_2_id as string | null)
-        : undefined;
-    if (m1 && m2 && m1 === m2) {
+        : (current.monteur_2_id as string | null);
+    const nextActief =
+      typeof patch.actief === "boolean"
+        ? patch.actief
+        : current.actief !== false;
+    if (nextM1 && nextM2 && nextM1 === nextM2) {
       return NextResponse.json(
         { error: "Kies twee verschillende monteurs" },
         { status: 400 }
       );
+    }
+    if (nextActief) {
+      const opnieuw = current.actief === false;
+      const teChecken = opnieuw
+        ? [nextM1, nextM2]
+        : [
+            nextM1 !== current.monteur_1_id ? nextM1 : null,
+            nextM2 !== current.monteur_2_id ? nextM2 : null,
+          ];
+      for (const monteurId of teChecken) {
+        const bezet = await assertMonteurVrij(partner.id, monteurId, id);
+        if (bezet) {
+          return NextResponse.json({ error: bezet }, { status: 409 });
+        }
+      }
     }
 
     if ("beoordeling_sterren" in body) {
@@ -303,9 +366,7 @@ export async function PATCH(
     if ("beoordeling_notitie" in body) {
       patch.beoordeling_notitie = pickStr(body.beoordeling_notitie);
     }
-    if (typeof body.actief === "boolean") patch.actief = body.actief;
 
-    const sb = getSupabaseAdmin();
     const { data, error } = await sb
       .from("installatie_partner_koppels")
       .update(patch)

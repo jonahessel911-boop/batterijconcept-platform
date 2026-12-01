@@ -251,25 +251,25 @@ export async function buildOpleverFormulierPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     const toelichting = doc.splitTextToSize(
-      "Serviceverzoek: moment hieronder staat op het planbord.",
+      "Vervolginstallatie op dit project. Backoffice plant het moment.",
       contentW
     );
     doc.text(toelichting, margin, y);
     y += toelichting.length * 4.2 + 2;
-    if (data.vervolgAt.trim()) {
-      const at = new Date(data.vervolgAt.trim());
-      const whenLabel = Number.isNaN(at.getTime())
-        ? data.vervolgAt.trim()
-        : at.toLocaleString("nl-NL", {
-            timeZone: "Europe/Amsterdam",
-            dateStyle: "medium",
-            timeStyle: "short",
-          });
+    if (data.vervolgUren != null && data.vervolgUren > 0) {
       doc.setFont("helvetica", "bold");
-      doc.text(`Wanneer: ${whenLabel}`, margin, y);
+      doc.text(`Te reserveren: ${data.vervolgUren} uur`, margin, y);
       y += 5;
       doc.setFont("helvetica", "normal");
     }
+    doc.text(
+      data.vervolgOperationeel
+        ? "Installatie is momenteel operationeel."
+        : "Installatie is momenteel niet operationeel.",
+      margin,
+      y
+    );
+    y += 5;
     if (data.vervolgActie.trim()) {
       const actie = doc.splitTextToSize(data.vervolgActie.trim(), contentW);
       doc.text(actie, margin, y);
@@ -278,7 +278,7 @@ export async function buildOpleverFormulierPdf(
     const mats = (data.vervolgMaterialen || []).filter((m) => m.label.trim());
     if (mats.length > 0) {
       doc.setFont("helvetica", "bold");
-      doc.text("In te kopen voor dit serviceverzoek", margin, y);
+      doc.text("In te kopen materialen", margin, y);
       y += 4.5;
       doc.setFont("helvetica", "normal");
       for (const m of mats) {

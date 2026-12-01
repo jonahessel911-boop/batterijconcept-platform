@@ -24,7 +24,7 @@ export async function POST(
 
     const { data: row, error } = await sb
       .from("offertes")
-      .select("id, status, offerte_nummer, sign_token, verzonden_op")
+      .select("id, status, offerte_nummer, sign_token")
       .eq("id", id)
       .single();
 
@@ -33,29 +33,13 @@ export async function POST(
       status: string;
       offerte_nummer: string;
       sign_token: string;
-      verzonden_op?: string | null;
     };
-    let offerte: OfferteRow | null = (row as OfferteRow | null) ?? null;
+    const offerte: OfferteRow | null = (row as OfferteRow | null) ?? null;
     if (error || !offerte) {
-      if (error?.message?.includes("verzonden_op")) {
-        const retry = await sb
-          .from("offertes")
-          .select("id, status, offerte_nummer, sign_token")
-          .eq("id", id)
-          .single();
-        if (retry.error || !retry.data) {
-          return NextResponse.json(
-            { error: "Offerte niet gevonden" },
-            { status: 404 }
-          );
-        }
-        offerte = retry.data as OfferteRow;
-      } else {
-        return NextResponse.json(
-          { error: "Offerte niet gevonden" },
-          { status: 404 }
-        );
-      }
+      return NextResponse.json(
+        { error: "Offerte niet gevonden" },
+        { status: 404 }
+      );
     }
     if (!offerte) {
       return NextResponse.json({ error: "Offerte niet gevonden" }, { status: 404 });
@@ -110,44 +94,17 @@ export async function POST(
       );
     }
 
-    const patch: { status: string; verzonden_op?: string } = {
-      status: "verzonden",
-    };
-    // Alleen eerste verzending vastleggen
-    if (!offerte.verzonden_op) {
-      patch.verzonden_op = new Date().toISOString();
-    }
-
     let updated: Record<string, unknown> | null = null;
     let upErr: { message?: string } | null = null;
     {
       const res = await sb
         .from("offertes")
-        .update(patch)
+        .update({ status: "verzonden" })
         .eq("id", id)
-        .select(
-          "id, status, offerte_nummer, sign_token, verzonden_op, leads(naam, email)"
-        )
+        .select("id, status, offerte_nummer, sign_token, leads(naam, email)")
         .single();
       updated = res.data as Record<string, unknown> | null;
       upErr = res.error;
-      // Graceful als migratie nog niet gedraaid is
-      if (
-        upErr &&
-        (upErr.message?.includes("verzonden_op") ||
-          upErr.message?.includes("schema cache"))
-      ) {
-        const retry = await sb
-          .from("offertes")
-          .update({ status: "verzonden" })
-          .eq("id", id)
-          .select(
-            "id, status, offerte_nummer, sign_token, leads(naam, email)"
-          )
-          .single();
-        updated = retry.data as Record<string, unknown> | null;
-        upErr = retry.error;
-      }
     }
 
     if (upErr) {

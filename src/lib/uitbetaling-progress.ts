@@ -26,6 +26,7 @@ function klaarVoorRest(project: {
   const s = String(project.status || "");
   return (
     s === "installatie_voltooid" ||
+    s === "vervolginstallatie" ||
     s === "after_sale" ||
     s === "review_gevraagd" ||
     s === "afgerond" ||

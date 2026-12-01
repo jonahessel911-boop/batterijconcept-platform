@@ -90,6 +90,44 @@ export function PartnerKoppelsPanel({
     (t) => t.actief !== false && t.kan_installatie !== false
   );
 
+  function koppelLabel(k: InstallatiePartnerKoppel) {
+    const fromMons = koppelWeergaveNaam(k);
+    if (fromMons && fromMons !== "Koppel") return fromMons;
+    return (k.naam || "").trim() || "Koppel";
+  }
+
+  function anderActiefKoppel(monteurId: string, exceptKoppelId?: string) {
+    if (!monteurId) return null;
+    return (
+      items.find(
+        (k) =>
+          k.actief !== false &&
+          k.id !== exceptKoppelId &&
+          (k.monteur_1_id === monteurId || k.monteur_2_id === monteurId)
+      ) || null
+    );
+  }
+
+  function monteurKeuzeLabel(
+    t: InstallatiePartnerTeamgenoot,
+    exceptKoppelId?: string
+  ) {
+    const other = anderActiefKoppel(t.id, exceptKoppelId);
+    if (!other) return t.naam;
+    return `${t.naam} — zit al in ${koppelLabel(other)}`;
+  }
+
+  const dubbeleMonteurs = actieveMonteurs
+    .map((t) => {
+      const koppels = items.filter(
+        (k) =>
+          k.actief !== false &&
+          (k.monteur_1_id === t.id || k.monteur_2_id === t.id)
+      );
+      return { naam: t.naam, koppels };
+    })
+    .filter((row) => row.koppels.length > 1);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -121,6 +159,16 @@ export function PartnerKoppelsPanel({
     }
     if (m1 === m2) {
       setError("Kies twee verschillende monteurs");
+      return;
+    }
+    const bezet1 = anderActiefKoppel(m1);
+    const bezet2 = anderActiefKoppel(m2);
+    if (bezet1 || bezet2) {
+      const wie = bezet1
+        ? actieveMonteurs.find((t) => t.id === m1)?.naam
+        : actieveMonteurs.find((t) => t.id === m2)?.naam;
+      const waar = koppelLabel((bezet1 || bezet2)!);
+      setError(`${wie || "Deze monteur"} zit al in ${waar}`);
       return;
     }
     const n1 = actieveMonteurs.find((t) => t.id === m1)?.naam || "";
@@ -208,12 +256,6 @@ export function PartnerKoppelsPanel({
 
   const actiefCount = items.filter((k) => k.actief !== false).length;
 
-  function koppelLabel(k: InstallatiePartnerKoppel) {
-    const fromMons = koppelWeergaveNaam(k);
-    if (fromMons && fromMons !== "Koppel") return fromMons;
-    return (k.naam || "").trim() || "Koppel";
-  }
-
   return (
     <>
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -238,7 +280,7 @@ export function PartnerKoppelsPanel({
               </span>
               {!compact ? (
                 <span className="mt-0.5 block text-sm text-muted">
-                  Twee monteurs vormen één koppel · telt mee voor capaciteit
+                  Twee monteurs vormen één koppel · een monteur zit in maximaal één koppel
                 </span>
               ) : null}
             </span>
@@ -283,6 +325,18 @@ export function PartnerKoppelsPanel({
             ) : null}
             {error ? <Notice tone="error">{error}</Notice> : null}
             {okMsg ? <Notice tone="ok">{okMsg}</Notice> : null}
+            {dubbeleMonteurs.length ? (
+              <Notice tone="warn">
+                {dubbeleMonteurs
+                  .map(
+                    (row) =>
+                      `${row.naam} zit in ${row.koppels.map((k) => koppelLabel(k)).join(" en ")}`
+                  )
+                  .join(". ")}
+                . Een monteur hoort in één koppel. Laat een koppel met geplande
+                installaties staan, en haal de monteur daarna uit het extra koppel.
+              </Notice>
+            ) : null}
 
             {loading ? (
               <p className="py-4 text-center text-sm text-muted">Laden…</p>
@@ -379,9 +433,13 @@ export function PartnerKoppelsPanel({
                                     <NativeSelectOption
                                       key={t.id}
                                       value={t.id}
-                                      disabled={t.id === k.monteur_2_id}
+                                      disabled={
+                                        t.id === k.monteur_2_id ||
+                                        (t.id !== k.monteur_1_id &&
+                                          Boolean(anderActiefKoppel(t.id, k.id)))
+                                      }
                                     >
-                                      {t.naam}
+                                      {monteurKeuzeLabel(t, k.id)}
                                     </NativeSelectOption>
                                   ))}
                                 </NativeSelect>
@@ -406,9 +464,13 @@ export function PartnerKoppelsPanel({
                                     <NativeSelectOption
                                       key={t.id}
                                       value={t.id}
-                                      disabled={t.id === k.monteur_1_id}
+                                      disabled={
+                                        t.id === k.monteur_1_id ||
+                                        (t.id !== k.monteur_2_id &&
+                                          Boolean(anderActiefKoppel(t.id, k.id)))
+                                      }
                                     >
-                                      {t.naam}
+                                      {monteurKeuzeLabel(t, k.id)}
                                     </NativeSelectOption>
                                   ))}
                                 </NativeSelect>
@@ -516,9 +578,9 @@ export function PartnerKoppelsPanel({
                   <NativeSelectOption
                     key={t.id}
                     value={t.id}
-                    disabled={t.id === m2}
+                    disabled={t.id === m2 || Boolean(anderActiefKoppel(t.id))}
                   >
-                    {t.naam}
+                    {monteurKeuzeLabel(t)}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -537,9 +599,9 @@ export function PartnerKoppelsPanel({
                   <NativeSelectOption
                     key={t.id}
                     value={t.id}
-                    disabled={t.id === m1}
+                    disabled={t.id === m1 || Boolean(anderActiefKoppel(t.id))}
                   >
-                    {t.naam}
+                    {monteurKeuzeLabel(t)}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>

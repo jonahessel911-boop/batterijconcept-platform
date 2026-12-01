@@ -64,7 +64,7 @@ export function WarmtefondsAfspraakForm({
 
   const tijden = useMemo(() => {
     const list: string[] = [];
-    for (let min = 8 * 60; min <= 18 * 60; min += 30) {
+    for (let min = 8 * 60; min <= 21 * 60; min += 30) {
       const h = String(Math.floor(min / 60)).padStart(2, "0");
       const m = String(min % 60).padStart(2, "0");
       list.push(`${h}:${m}`);

@@ -130,29 +130,17 @@ export async function GET(req: NextRequest) {
   try {
     const sb = getSupabaseAdmin();
 
-    const OFFERTES_SELECT_FULL =
-      "id, offerte_nummer, lead_id, status, subtotaal_ex_btw, totaal_inc_btw, financiering_voorbehoud, commissie_pct, notities, ondertekend_op, created_at, updated_at, leads(id, naam, plaats, adviseur_id, status, adviseurs!adviseur_id(id, naam, commissie_pct))";
     const OFFERTES_SELECT_CORE =
       "id, offerte_nummer, lead_id, status, subtotaal_ex_btw, totaal_inc_btw, financiering_voorbehoud, notities, ondertekend_op, created_at, updated_at, leads(id, naam, plaats, adviseur_id, status, adviseurs!adviseur_id(id, naam, commissie_pct))";
 
-    const offertesFull = await sb
+    const offertesRes = await sb
       .from("offertes")
-      .select(OFFERTES_SELECT_FULL)
+      .select(OFFERTES_SELECT_CORE)
       .in("status", ["ondertekend", "afgewezen"])
       .order("ondertekend_op", { ascending: false, nullsFirst: false })
       .limit(800);
-    const offertesCore =
-      offertesFull.error?.code === "42703" ||
-      offertesFull.error?.message?.includes("commissie_pct")
-        ? await sb
-            .from("offertes")
-            .select(OFFERTES_SELECT_CORE)
-            .in("status", ["ondertekend", "afgewezen"])
-            .order("ondertekend_op", { ascending: false, nullsFirst: false })
-            .limit(800)
-        : null;
-    const offertes = (offertesCore ?? offertesFull).data;
-    const offErr = (offertesCore ?? offertesFull).error;
+    const offertes = offertesRes.data;
+    const offErr = offertesRes.error;
 
     if (offErr) {
       return NextResponse.json(
@@ -192,7 +180,7 @@ export async function GET(req: NextRequest) {
         : Promise.resolve({ data: [] as Fac[] }),
       sb
         .from("adviseur_creditfactuur_regels")
-        .select("factuur_id, creditfactuur_id")
+        .select("factuur_id, creditfactuur_id, omschrijving")
         .limit(8000),
       leadIds.length
         ? sb
@@ -330,6 +318,23 @@ export async function GET(req: NextRequest) {
       if (aanbMatch?.[1]) {
         creditAByOfferte.set(aanbMatch[1], { id: row.id, nummer: nr });
       }
+    }
+    for (const r of creditRegels || []) {
+      const row = r as {
+        creditfactuur_id: string;
+        omschrijving?: string | null;
+      };
+      const m = String(row.omschrijving || "").match(
+        /ref_offerte_tranche_b:([^\s·]+)/i
+      );
+      if (!m?.[1]) continue;
+      if (creditStatusById.get(row.creditfactuur_id) === "geannuleerd") {
+        continue;
+      }
+      creditBByOfferte.set(m[1], {
+        id: row.creditfactuur_id,
+        nummer: creditNummerById.get(row.creditfactuur_id) || "",
+      });
     }
 
     const facByLead = new Map<string, Fac[]>();
@@ -497,6 +502,7 @@ export async function GET(req: NextRequest) {
       const installatieVoltooid =
         Boolean(project?.installatie_voltooid_at) ||
         projStatus === "installatie_voltooid" ||
+        projStatus === "vervolginstallatie" ||
         projStatus === "after_sale" ||
         projStatus === "review_gevraagd" ||
         projStatus === "afgerond" ||

@@ -55,6 +55,8 @@ export type LiveDayBucket = {
   label: string;
   leads: number;
   ingepland: number;
+  /** Gesproken: afspraak of een uitkomst die geen “geen contact” / nieuw / foutief nummer is */
+  bereikt: number;
   /** Open (niet ingepland) met status geen_contact / vervolg_geen_contact */
   geenContact: number;
   /** Open met status nieuw */
@@ -69,6 +71,8 @@ export type LiveRapportageResult = {
   rangeEndYmd: string;
   leads: number;
   ingepland: number;
+  /** Gesproken in dit cohort, inclusief wie een afspraak kreeg */
+  bereikt: number;
   open: number;
   /** Open + status geen_contact / vervolg_geen_contact */
   geenContact: number;
@@ -90,6 +94,23 @@ export function isLiveGeenContactStatus(
   status: string | null | undefined
 ): boolean {
   return status === "geen_contact" || status === "vervolg_geen_contact";
+}
+
+/** Nog niet gesproken: nieuw, geen gehoor, of geen bruikbaar nummer. */
+const LIVE_NIET_BEREIKT = new Set([
+  "nieuw",
+  "geen_contact",
+  "vervolg_geen_contact",
+  "definitief_geen_contact",
+  "foutief_nummer",
+]);
+
+/** Wel gesproken. Een ingeplande afspraak telt altijd als bereikt. */
+export function isLiveBereikt(
+  row: Pick<LiveLeadRow, "status" | "ingepland_at">
+): boolean {
+  if (row.ingepland_at) return true;
+  return !LIVE_NIET_BEREIKT.has(row.status || "nieuw");
 }
 
 export function isLiveOpenRow(row: Pick<LiveLeadRow, "ingepland_at">): boolean {
@@ -159,6 +180,7 @@ export function buildLiveDayBuckets(
       label: liveDayLabel(cursor, todayYmd),
       leads,
       ingepland,
+      bereikt: dayRows.filter(isLiveBereikt).length,
       geenContact: openRows.filter((r) =>
         isLiveGeenContactStatus(r.status)
       ).length,
@@ -218,6 +240,7 @@ export function summarizeLiveRows(
 ): LiveRapportageResult {
   const leads = rows.length;
   const ingepland = rows.filter((r) => r.ingepland_at).length;
+  const bereikt = rows.filter(isLiveBereikt).length;
   const openRows = rows.filter(isLiveOpenRow);
   const geenContact = openRows.filter((r) =>
     isLiveGeenContactStatus(r.status)
@@ -240,6 +263,7 @@ export function summarizeLiveRows(
     rangeEndYmd: endYmd,
     leads,
     ingepland,
+    bereikt,
     open: Math.max(0, leads - ingepland),
     geenContact,
     nieuwOpen,

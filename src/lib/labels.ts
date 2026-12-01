@@ -196,6 +196,7 @@ export const projectStatusLabel: Record<ProjectStatus, string> = {
   materiaal_besteld: "Materiaal ingekocht — wachten op levering",
   installatie_ingepland: "Installatie ingepland",
   installatie_voltooid: "Installatie voltooid",
+  vervolginstallatie: "Vervolginstallatie",
   after_sale: "After sale",
   review_gevraagd: "After sale",
   afgerond: "Afgerond",
@@ -263,6 +264,7 @@ export function resolveInstallateurStatusLabel(
   } | null
 ): string {
   const st = normalizeProjectStatus(status);
+  if (st === "vervolginstallatie") return "Vervolginstallatie";
   if (
     st === "installatie_voltooid" ||
     st === "after_sale" ||
@@ -299,6 +301,7 @@ export const PROJECT_PIPELINE: ProjectStatus[] = [
   "materiaal_besteld",
   "installatie_ingepland",
   "installatie_voltooid",
+  "vervolginstallatie",
   "after_sale",
   "review_gevraagd",
   "afgerond",
@@ -504,6 +507,8 @@ export function statusTone(
         "border border-[#C45A12]/30 bg-[#FFF0E6] text-[#C45A12]",
       installatie_voltooid:
         "border border-[#0D5C32]/30 bg-[#E8F6EC] text-[#0D5C32]",
+      vervolginstallatie:
+        "border border-[#C45A12]/30 bg-[#FFF0E6] text-[#C45A12]",
       after_sale:
         "border border-[#0D7A6F]/30 bg-[#E6F7F5] text-[#0D5C54]",
       review_gevraagd:

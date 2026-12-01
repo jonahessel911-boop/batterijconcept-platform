@@ -399,7 +399,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "Rest-commissie pas bij status Installatie voltooid (eigen middelen/WF maakt niet uit).",
+              "Rest-commissie pas nadat het eerste opleverformulier is ingezet. Een open vervolginstallatie houdt dat niet tegen.",
           },
           { status: 400 }
         );

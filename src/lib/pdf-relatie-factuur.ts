@@ -182,6 +182,8 @@ function cleanRegelOmschrijving(r: RelatieFactuurRegel): string {
   }
   // Haal refs weg die al als subtitel staan
   oms = oms
+    .replace(/\s*·?\s*ref_offerte_tranche_b:\S+/gi, "")
+    .replace(/\s*·?\s*ref_offerte:\S+/gi, "")
     .replace(/\s*·?\s*Offerte\s+[A-Z0-9\-_/]+/gi, "")
     .replace(/\s*·?\s*Project\s+[A-Z0-9\-_/]+/gi, "")
     .replace(/\s*·?\s*klantfactuur\s+[A-Z0-9\-_/]+/gi, "")

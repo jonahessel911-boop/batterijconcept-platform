@@ -43,6 +43,7 @@ import { FacturenTable } from "./FacturenTable";
 import { AdviseurFacturenPanel } from "./AdviseurFacturenPanel";
 import { PartnersPanel } from "./PartnersPanel";
 import { PurchasingPanel } from "./PurchasingPanel";
+import { EyePanel } from "./EyePanel";
 import { RapportagePanel } from "./RapportagePanel";
 import { VoiceAiPanel } from "./VoiceAiPanel";
 import { AgendaPanel } from "./AgendaV2Panel";
@@ -84,7 +85,7 @@ import {
   type GebruikerRol,
 } from "@/lib/rollen";
 import {
-  isSimonAgendaAllowedAdviseur,
+  isSimonAgendaVerborgenAdviseur,
   isSimonBeller,
 } from "@/lib/ops-namen";
 import { CRM_TABS } from "./TabNav";
@@ -120,6 +121,7 @@ const VALID_TABS: CrmTab[] = [
   "inkomend",
   "inbox",
   "purchasing",
+  "eye",
   "sales_cockpit",
   "finance",
   "facturen_mailbox",
@@ -203,6 +205,7 @@ export function CrmShell() {
       inkomend: "Inkomend",
       inbox: "Inbox",
       purchasing: "Purchasing",
+      eye: "Eye",
       sales_cockpit: "Salescockpit",
       rapportage: "Rapportage",
       admin: "Admin",
@@ -741,12 +744,12 @@ export function CrmShell() {
     return leads;
   }, [leads, userRol, sessionUser]);
 
-  /** Simon (beller): alleen agenda van Peter Moelee + Jan Pieter van Noord. */
-  const simonAgendaAllowedIds = useMemo(() => {
+  /** Simon (beller): alle planbare adviseurs, behalve Jan Pieter en Peter. */
+  const simonAgendaVerborgenIds = useMemo(() => {
     if (!userRol || !sessionUser || !isBellerRol(userRol)) return undefined;
     if (!isSimonBeller(sessionUser)) return undefined;
     const ids = adviseurs
-      .filter((a) => isSimonAgendaAllowedAdviseur(a))
+      .filter((a) => isSimonAgendaVerborgenAdviseur(a))
       .map((a) => a.id);
     return ids.length ? ids : undefined;
   }, [userRol, sessionUser, adviseurs]);
@@ -1490,6 +1493,10 @@ export function CrmShell() {
       title: "Purchasing",
       sub: "Materiaal inkopen · schouw · betaling · Apex",
     },
+    eye: {
+      title: "Eye",
+      sub: "Leest de operatie en wat er buiten de werkwijze valt",
+    },
     sales_cockpit: {
       title: "Cockpit",
       sub: "Sales · periode en tabs",
@@ -1585,7 +1592,8 @@ export function CrmShell() {
           : tab === "voice_ai" ||
               tab === "instroom" ||
               tab === "partners" ||
-              tab === "inbox"
+              tab === "inbox" ||
+              tab === "eye"
             ? "h-dvh max-h-dvh overflow-hidden"
             : "min-h-screen",
       ]
@@ -1701,6 +1709,7 @@ export function CrmShell() {
             tab === "leaderboard" ||
             tab === "voice_ai" ||
             tab === "inbox" ||
+            tab === "eye" ||
             tab === "instroom" ||
             tab === "partners"
               ? "overflow-hidden px-0 py-0"
@@ -1780,7 +1789,7 @@ export function CrmShell() {
                 ? "border-0 bg-wash"
                 : tab === "sales_cockpit"
                   ? "border-0 bg-transparent"
-                  : tab === "instroom" || tab === "partners"
+                    : tab === "instroom" || tab === "partners"
                     ? "border-0 bg-white"
                     : "border border-line bg-white",
           ].join(" ")}
@@ -1804,7 +1813,8 @@ export function CrmShell() {
               tab === "leaderboard" ||
               tab === "instroom" ||
               tab === "partners" ||
-              tab === "inbox"
+              tab === "inbox" ||
+              tab === "eye"
                 ? "overflow-hidden"
                 : tab === "sales_cockpit"
                   ? salesCockpitLiveWall
@@ -1826,6 +1836,7 @@ export function CrmShell() {
               tab !== "partners" &&
               tab !== "adviseurs" &&
               tab !== "purchasing" &&
+              tab !== "eye" &&
               tab !== "uitbetalingen" &&
               tab !== "ai" &&
               tab !== "voice_ai" &&
@@ -1961,7 +1972,7 @@ export function CrmShell() {
                       )}
                       <AgendaPanel
                         key={
-                          simonAgendaAllowedIds?.join(",") ||
+                          simonAgendaVerborgenIds?.join(",") ||
                           adviseurFilter ||
                           "all"
                         }
@@ -1973,7 +1984,7 @@ export function CrmShell() {
                             ? sessionUser?.id
                             : adviseurFilter || undefined
                         }
-                        allowedAdviseurIds={simonAgendaAllowedIds}
+                        excludedAdviseurIds={simonAgendaVerborgenIds}
                         onStatusChange={updateLeadStatus}
                         onBellerChange={
                           userRol === "admin" ? updateLeadBeller : undefined
@@ -2094,6 +2105,11 @@ export function CrmShell() {
                   </div>
                 )}
                 {tab === "purchasing" && <PurchasingPanel />}
+                {tab === "eye" && (
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <EyePanel />
+                  </div>
+                )}
                 {tab === "uitbetalingen" && <UitbetalingenOverzichtPanel />}
                 {tab === "sales_cockpit" && (
                   <SalesCockpitPanel

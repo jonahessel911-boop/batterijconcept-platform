@@ -86,6 +86,7 @@ import {
   isHoldSalesTerugOpen,
 } from "@/lib/hold-sales";
 import { parseOpleverFormulierSnapshot } from "@/lib/oplever-formulier";
+import { parseSchouwFaseAfwijking } from "@/lib/schouw-offerte-fase";
 
 export type BackofficeActieSoort =
   | "bel_schouw_aanbetaling"
@@ -100,6 +101,7 @@ export type BackofficeActieSoort =
   | "hold_sales_verlopen"
   | "hold_sales_terug"
   | "schouw_inplannen"
+  | "schouw_fase_afwijking"
   | "wacht_warmtefonds"
   | "eindafrekening"
   | "after_sale"
@@ -1720,6 +1722,53 @@ export function openBestelMateriaalActies(
 }
 
 /**
+ * Schouw-fase wijkt af van de omvormer op de offerte (S5 ↔ T10).
+ * Blijft open tot een nieuwe schouw-opslag (of purchasing-refresh) de vergelijking wist.
+ */
+export function openSchouwFaseAfwijkingActies(
+  projecten: Project[],
+  now = new Date()
+): BackofficeActie[] {
+  const items: BackofficeActie[] = [];
+  for (const project of projecten) {
+    if (isProjectBuitenActies(project)) continue;
+    const afw = parseSchouwFaseAfwijking(project.materiaal_checks);
+    if (!afw) continue;
+    const lead = leadFromProject(project);
+    const offerte = projectOfferte(project);
+    const anchor =
+      project.schouw_at || project.updated_at || now.toISOString();
+    const deadlineAt = dueOneDayAfter(anchor);
+    const wf = isWarmtefondsProject(project);
+    const prijs =
+      "Er kan een prijsverschil zijn." +
+      (wf ? " Bij Warmtefonds is de declaratie mogelijk al ingediend." : "");
+    items.push({
+      id: `schouw-fase-${project.id}`,
+      soort: "schouw_fase_afwijking",
+      titel:
+        "Schouw wijkt af van offerte: offerte aanpassen en klant bellen",
+      detail: `${afw.melding} ${afw.regel}. ${prijs}`,
+      reden: `${afw.regel}. Offerte aanpassen en de klant bellen. ${prijs}`,
+      deadlineAt: deadlineAt.toISOString(),
+      overdue: deadlineAt.getTime() < now.getTime(),
+      prio: isPrioDeadline(deadlineAt, now),
+      leadId: project.lead_id,
+      leadNaam: lead?.naam || project.titel || "—",
+      telefoon: lead?.telefoon || null,
+      plaats: lead?.plaats || null,
+      offerteId: offerte?.id || project.offerte_id,
+      offerteNummer: offerte?.offerte_nummer || null,
+      projectId: project.id,
+      projectNummer: project.project_nummer,
+      href: `/projecten/${project.id}`,
+      project,
+    });
+  }
+  return items;
+}
+
+/**
  * Schouwdag inplannen:
  * - Warmtefonds: ná goedkeuring én ≥95% van het offertebedrag betaald.
  * - Eigen middelen: 1 week vóór schouwweek (window/overdue); betaling via kickoff.
@@ -2004,6 +2053,9 @@ function dueOneDayAfter(from: Date | string): Date {
 
 export function isServiceVervolgActieOpen(project: Project): boolean {
   if (isProjectBuitenActies(project)) return false;
+  if (toOperationalStatus(project.status) === "vervolginstallatie") {
+    return true;
+  }
   if (project.service_at) return false;
   const snap = parseOpleverFormulierSnapshot(project.oplever_formulier);
   if (snap?.vervolgNodig) return true;
@@ -2040,11 +2092,27 @@ export function openServiceVervolgActies(
       now.toISOString();
     const deadlineAt = dueOneDayAfter(anchor);
     const wat = snap?.vervolgActie?.trim() || "Restpunt na oplevering.";
+    const isVervolginstallatie =
+      toOperationalStatus(project.status) === "vervolginstallatie";
+    const uren =
+      snap?.vervolgUren != null ? `${snap.vervolgUren} uur reserveren. ` : "";
+    const mats = (snap?.vervolgMaterialen || [])
+      .map((m) => `${m.aantal}× ${m.label}`)
+      .join(", ");
+    const operationeel = snap?.vervolgOperationeel
+      ? "Installatie is operationeel. "
+      : snap?.vervolgNodig
+        ? "Installatie is niet operationeel. "
+        : "";
     items.push({
       id: `service-vervolg-${project.id}`,
       soort: "service_vervolg",
-      titel: "Contact opnemen: service inplannen (oplevering)",
-      detail: `Serviceverzoek Vervolg Opleverformulier — bel de klant om een service-moment in te plannen. ${wat}`,
+      titel: isVervolginstallatie
+        ? "Vervolginstallatie: inkoop en inplannen"
+        : "Contact opnemen: service inplannen (oplevering)",
+      detail: isVervolginstallatie
+        ? `Bel de klant, koop het materiaal in en plan de vervolginstallatie op dit project. ${uren}${operationeel}${mats ? `In te kopen: ${mats}. ` : ""}${wat}`
+        : `Serviceverzoek Vervolg Opleverformulier — bel de klant om een service-moment in te plannen. ${wat}`,
       reden: wat,
       deadlineAt: deadlineAt.toISOString(),
       overdue: deadlineAt.getTime() < now.getTime(),
@@ -2102,6 +2170,7 @@ export function openBackofficeActies(
     ...openAfterSaleActies(projecten, now),
     ...openServiceVervolgActies(projecten, now),
     ...schouw,
+    ...openSchouwFaseAfwijkingActies(projecten, now),
     ...openWarmtefondsWachtActies(projecten, now),
     ...openAangetekendeBriefActies(projecten, facturen, now),
     ...openAnnuleringKeuzeControleActies(projecten, facturen, now),
@@ -2130,6 +2199,7 @@ export const ACTIES_TAB_SOORTEN: ReadonlySet<BackofficeActieSoort> = new Set([
   "bel_schouw_aanbetaling",
   "bestel_materiaal",
   "schouw_inplannen",
+  "schouw_fase_afwijking",
   "volgende_stap",
   "aangetekende_brief",
   "annulering_keuze_controle",
@@ -2172,7 +2242,11 @@ export function actieTabVoorSoort(
     if (/overstap|btw|nazorg/i.test(t)) return "nazorg";
     return "projecten";
   }
-  if (soort === "schouw_inplannen" || soort === "bel_schouw_aanbetaling") {
+  if (
+    soort === "schouw_inplannen" ||
+    soort === "schouw_fase_afwijking" ||
+    soort === "bel_schouw_aanbetaling"
+  ) {
     return "projecten";
   }
   if (

@@ -20,6 +20,10 @@ import {
   resolveInkoopLeverancierStatus,
 } from "@/lib/inkoop-leverancier-betaling";
 import type { ProductInkoop } from "@/lib/inkoop";
+import {
+  INKOOP_FASE_BLOKKADE_MELDING,
+  parseSchouwFaseAfwijking,
+} from "@/lib/schouw-offerte-fase";
 import { isWarmtepompOrder } from "@/lib/project-product";
 
 type Props = {
@@ -203,9 +207,18 @@ export function ProjectInkoopSection({ project, onProjectUpdated }: Props) {
 
   const heeftOrderBedrag = cash.orderIncBtw > 0;
 
+  const faseAfwijking = useMemo(
+    () => parseSchouwFaseAfwijking(checks),
+    [checks]
+  );
+
   async function toggleItem(item: InkoopChecklistItem, next: boolean) {
     if (!cash.inkoopUnlocked) return;
     if (resolveInkoopRegelStatus(item, checks) === "geannuleerd") return;
+    if (next && faseAfwijking) {
+      setError(INKOOP_FASE_BLOKKADE_MELDING);
+      return;
+    }
     const nextChecks = {
       ...checks,
       [item.key]: next ? "besteld" : "te_kopen",
@@ -362,6 +375,11 @@ export function ProjectInkoopSection({ project, onProjectUpdated }: Props) {
                   ex. btw
                 </p>
               </div>
+              {faseAfwijking ? (
+                <p className="mt-1 text-[11px] font-medium leading-snug text-[#C45A12]">
+                  {faseAfwijking.regel}
+                </p>
+              ) : null}
               <p className="mt-2 text-sm text-ink">
                 Batterij besteld:{" "}
                 <span
@@ -493,7 +511,11 @@ export function ProjectInkoopSection({ project, onProjectUpdated }: Props) {
                             <input
                               type="checkbox"
                               checked={besteld}
-                              disabled={locked || saving}
+                              disabled={
+                                locked ||
+                                saving ||
+                                Boolean(faseAfwijking && !besteld)
+                              }
                               onChange={(e) =>
                                 void toggleItem(item, e.target.checked)
                               }

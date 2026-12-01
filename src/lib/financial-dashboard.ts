@@ -1179,6 +1179,7 @@ export function buildFreeCashflow(
 
       const installVoltooid =
         project?.status === "installatie_voltooid" ||
+        project?.status === "vervolginstallatie" ||
         project?.status === "after_sale" ||
         project?.status === "review_gevraagd" ||
         project?.status === "afgerond" ||

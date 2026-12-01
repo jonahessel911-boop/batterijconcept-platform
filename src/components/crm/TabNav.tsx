@@ -18,6 +18,7 @@ export const CRM_TABS: { id: CrmTab; label: string }[] = [
   { id: "facturen", label: "Facturen" },
   { id: "uitbetalingen", label: "Uitbetalingen" },
   { id: "purchasing", label: "Purchasing" },
+  { id: "eye", label: "Eye" },
   { id: "sales_cockpit", label: "Salesdashboard" },
   { id: "rapportage", label: "Rapportage" },
   { id: "voice_ai", label: "Voice AI" },

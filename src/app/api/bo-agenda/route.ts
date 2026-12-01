@@ -153,7 +153,7 @@ export async function GET(req: NextRequest) {
     let takenQ = sb
       .from("project_taken")
       .select(
-        "id, project_id, titel, status, afdeling, categorie, due_at, auto_key, verantwoordelijke_id, projecten(id, project_nummer, titel, leads(naam, plaats))"
+        "id, project_id, titel, status, afdeling, due_at, auto_key, verantwoordelijke_id, projecten(id, project_nummer, titel, leads(naam, plaats))"
       )
       .eq("verantwoordelijke_id", adviseurId)
       .order("due_at", { ascending: true })
@@ -163,22 +163,7 @@ export async function GET(req: NextRequest) {
     if (from) takenQ = takenQ.gte("due_at", from);
     if (to) takenQ = takenQ.lte("due_at", to);
 
-    let { data: projectTaken, error: takenErr } = await takenQ;
-    if (takenErr && /categorie/i.test(takenErr.message || "")) {
-      let retryQ = sb
-        .from("project_taken")
-        .select(
-          "id, project_id, titel, status, afdeling, due_at, auto_key, verantwoordelijke_id, projecten(id, project_nummer, titel, leads(naam, plaats))"
-        )
-        .eq("verantwoordelijke_id", adviseurId)
-        .order("due_at", { ascending: true })
-        .limit(300);
-      if (openOnly) retryQ = retryQ.neq("status", "done");
-      if (from) retryQ = retryQ.gte("due_at", from);
-      if (to) retryQ = retryQ.lte("due_at", to);
-      const plain = await retryQ;
-      projectTaken = plain.data as typeof projectTaken;
-    }
+    const { data: projectTaken } = await takenQ;
 
     return NextResponse.json({
       adviseur_id: adviseurId,

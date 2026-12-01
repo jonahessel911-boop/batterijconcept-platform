@@ -288,15 +288,6 @@ export async function PATCH(
         body.warmtefonds_notities?.trim() || null;
     }
 
-    if (body.contact_poging === true) {
-      const prev = Number(
-        (before as { warmtefonds_contact_pogingen?: number | null })
-          .warmtefonds_contact_pogingen || 0
-      );
-      const nextCount = (Number.isFinite(prev) ? prev : 0) + 1;
-      patch.warmtefonds_contact_pogingen = nextCount;
-    }
-
     if ("financiering_status" in patch) {
       const prevFs = (before as { financiering_status?: string | null })
         .financiering_status;

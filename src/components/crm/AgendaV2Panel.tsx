@@ -445,8 +445,10 @@ export function AgendaPanel({
   leads,
   afspraken: afsprakenProp,
   defaultAdviseurId,
-  /** Beperk kolommen tot deze adviseur-ids (bijv. Simon → Peter + Jan Pieter). */
+  /** Beperk kolommen tot deze adviseur-ids. */
   allowedAdviseurIds,
+  /** Haal deze adviseurs uit de agenda (beller: Jan Pieter en Peter). */
+  excludedAdviseurIds,
   adviseurs: adviseursProp = [],
   onStatusChange,
   onBellerChange,
@@ -459,6 +461,7 @@ export function AgendaPanel({
   afspraken?: Afspraak[];
   defaultAdviseurId?: string;
   allowedAdviseurIds?: string[];
+  excludedAdviseurIds?: string[];
   adviseurs?: Adviseur[];
   onStatusChange?: (leadId: string, status: LeadStatus) => void;
   onBellerChange?: (leadId: string, bellerId: string | null) => void;
@@ -566,12 +569,18 @@ export function AgendaPanel({
     return new Set(allowedAdviseurIds);
   }, [allowedAdviseurIds]);
 
+  const excludedIds = useMemo(() => {
+    if (!excludedAdviseurIds?.length) return null;
+    return new Set(excludedAdviseurIds);
+  }, [excludedAdviseurIds]);
+
   // Alle sales-kolommen (ook inactief) — voor afblokken / eigen rooster.
   // Bij allowedAdviseurIds: alleen die ids (ook als inactief/geblokkeerd).
   const planAdviseurs = useMemo(
     () =>
       adviseurs
         .filter((a) => {
+          if (excludedIds?.has(a.id)) return false;
           if (restrictAdviseurIds) return restrictAdviseurIds.has(a.id);
           return !isAdminAdviseur(a) && isAgendaAdviseur(a);
         })
@@ -581,7 +590,7 @@ export function AgendaPanel({
           if (aSpare !== bSpare) return aSpare - bSpare;
           return a.naam.localeCompare(b.naam, "nl");
         }),
-    [adviseurs, restrictAdviseurIds]
+    [adviseurs, restrictAdviseurIds, excludedIds]
   );
 
   /** Teamweek: alleen inplanbaar (actief in planning, niet geblokkeerd, week open). */

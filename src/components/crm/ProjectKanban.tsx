@@ -97,6 +97,7 @@ const COLUMN_ACCENT: Partial<Record<ProjectStatus, string>> = {
   materiaal_besteld: "#7C3AED",
   installatie_ingepland: "#C45A12",
   installatie_voltooid: "#0D5C32",
+  vervolginstallatie: "#C45A12",
   after_sale: "#0D7A6F",
   review_gevraagd: "#0D7A6F",
   afgerond: "#0D5C32",
@@ -484,6 +485,11 @@ function kanbanStatusCopy(
       return {
         label: "Installatie voltooid",
         hint: "(Restfactuur bij EM versturen)",
+      };
+    case "vervolginstallatie":
+      return {
+        label: "Vervolginstallatie",
+        hint: "Inkoop en planning door backoffice · daarna opnieuw opleveren",
       };
     case "schouw_inplannen":
       return {

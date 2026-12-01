@@ -5,8 +5,10 @@ import { fetchAllRows } from "@/lib/supabase-fetch-all";
 import { errMessage } from "@/lib/errors";
 import { COOKIE_NAME, verifySessionToken } from "@/lib/auth-session";
 import {
+  afspraakTeltInMarketing,
   buildMarketingRapportage,
   defaultMarketingRange,
+  filterNettoMarketingOffertes,
   type MarketingAfspraak,
   type MarketingLead,
   type MarketingMetaRow,
@@ -158,7 +160,7 @@ export async function GET(req: NextRequest) {
           sb
             .from("leads")
             .select(
-              "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander"
+              "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander, status"
             )
             .gte("created_at", fromIso)
             .lte("created_at", toIso)
@@ -232,7 +234,10 @@ export async function GET(req: NextRequest) {
           .maybeSingle(),
       ]);
 
-    const afspraken = afsprakenRaw;
+    const afspraken = afsprakenRaw.filter((a) =>
+      afspraakTeltInMarketing(a.status)
+    );
+    const offertesNetto = await filterNettoMarketingOffertes(sb, offertes);
 
     // Meta spend+leads: altijd live Insights als die leads heeft (DB kan incompleet zijn).
     const liveCampLeads = liveMeta.ok
@@ -254,7 +259,7 @@ export async function GET(req: NextRequest) {
 
     // Leads buiten created_at-range (deals/afspraken): campagne-key nog ophalen
     const leadIdsNeeded = new Set<string>([
-      ...offertes.map((o) => o.lead_id),
+      ...offertesNetto.map((o) => o.lead_id),
       ...afspraken.map((a) => a.lead_id),
     ]);
     const knownLeadIds = new Set(leadsInRange.map((l) => l.id));
@@ -269,7 +274,7 @@ export async function GET(req: NextRequest) {
         const { data: extra } = await sb
           .from("leads")
           .select(
-            "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander"
+            "id, created_at, campaign_name, utm_campaign, ad_name, bron, utm_source, lander, status"
           )
           .in("id", chunk);
         if (extra?.length) {
@@ -284,7 +289,7 @@ export async function GET(req: NextRequest) {
       startYmd: from,
       endYmd: to,
       leads,
-      offertes,
+      offertes: offertesNetto,
       afspraken,
       metaSpend: spendRows,
       metaConfigured: cfg.ok,

@@ -58,7 +58,7 @@ export async function POST(
     const { data: project, error } = await sb
       .from("projecten")
       .select(
-        "id, project_nummer, titel, status, betaalwijze, financiering_status, lead_id, warmtefonds_afspraak_at, warmtefonds_contact_pogingen, leads(id, naam, email, straat, huisnummer, toevoeging, postcode, plaats)"
+        "id, project_nummer, titel, status, betaalwijze, financiering_status, lead_id, warmtefonds_afspraak_at, leads(id, naam, email, straat, huisnummer, toevoeging, postcode, plaats)"
       )
       .eq("id", projectId)
       .maybeSingle();
@@ -129,30 +129,6 @@ export async function POST(
         { error: result.error || "Mail versturen mislukt", sent: false },
         { status: 502 }
       );
-    }
-
-    const prevPogingen = Number(
-      (project as { warmtefonds_contact_pogingen?: number | null })
-        .warmtefonds_contact_pogingen || 0
-    );
-    const projectPatch: Record<string, unknown> = {};
-    if (!Number.isFinite(prevPogingen) || prevPogingen < 1) {
-      projectPatch.warmtefonds_contact_pogingen = 1;
-    }
-    if (Object.keys(projectPatch).length > 0) {
-      const { error: patchErr } = await sb
-        .from("projecten")
-        .update(projectPatch)
-        .eq("id", projectId);
-      if (
-        patchErr &&
-        !(
-          patchErr.code === "42703" ||
-          /warmtefonds_contact_pogingen/i.test(patchErr.message || "")
-        )
-      ) {
-        console.error("WF contact status patch:", patchErr);
-      }
     }
 
     const leadId = lead?.id || (project.lead_id as string | null);

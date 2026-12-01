@@ -14,11 +14,14 @@ import {
   schouwWeekToMondayIso,
   schouwWeekValue,
 } from "@/lib/schouw-week";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeAfspraakSoort } from "@/lib/afspraak-soort";
 import {
   KNOWN_MARKETING_SOURCES,
   normalizeLeadSource,
 } from "@/lib/lead-conversie";
+import { normalizeProjectStatus } from "@/lib/labels";
+import { isLiveBereikt } from "@/lib/live-rapportage";
 
 export type MarketingMetrics = {
   spend: number;
@@ -30,11 +33,18 @@ export type MarketingMetrics = {
   /** Cost per lead = spend / leads */
   cpl: number | null;
   /**
-   * Lead → afspraak: van de CRM-leads die in deze slice binnenkwamen,
+   * Lead → contact: van de CRM-leads die in deze slice binnenkwamen,
+   * het aandeel dat bereikt is. Procent, 1 decimaal.
+   */
+  leadToContact: number | null;
+  /** Bereikte leads in de cohort (noemer van leadToAppt, teller van leadToContact). */
+  reachedLeads: number;
+  /**
+   * Lead → afspraak: van de bereikte leads in deze slice,
    * het aandeel met een huisbezoek (niet geannuleerd). Procent, 1 decimaal.
    */
   leadToAppt: number | null;
-  /** Noemer van leadToAppt (CRM-leads in de slice). */
+  /** Noemer van leadToContact (CRM-leads in de slice). */
   cohortLeads: number;
   /** Teller van leadToAppt. */
   appointedLeads: number;
@@ -184,6 +194,7 @@ export type MarketingLead = {
   bron?: string | null;
   utm_source?: string | null;
   lander?: string | null;
+  status?: string | null;
 };
 
 export type MarketingSourceRow = MarketingMetrics & {
@@ -210,6 +221,61 @@ export type MarketingAfspraak = {
   status: string | null;
   soort: string | null;
 };
+
+/** Geannuleerde afspraken tellen niet mee in marketing (netto). */
+export function afspraakTeltInMarketing(
+  status: string | null | undefined
+): boolean {
+  return (status || "").trim().toLowerCase() !== "geannuleerd";
+}
+
+/**
+ * Sale telt in marketing alleen als het project niet geannuleerd is
+ * en niet op hold sales actie staat. Geen project = nog gewoon getekend.
+ */
+export function marketingSaleIsNetto(
+  status: string | null | undefined
+): boolean {
+  const raw = String(status || "");
+  if (!raw) return true;
+  const normalized = normalizeProjectStatus(raw);
+  if (normalized === "annulering" || raw === "annulering") return false;
+  if (
+    normalized === "hold_sales_actie" ||
+    raw === "hold_sales_actie" ||
+    raw === "hold_sales"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Haal hold- en annuleringsprojecten eraf, zodat deals/omzet netto zijn. */
+export async function filterNettoMarketingOffertes<T extends { id: string }>(
+  sb: SupabaseClient,
+  offertes: T[]
+): Promise<T[]> {
+  if (offertes.length === 0) return offertes;
+  const exclude = new Set<string>();
+  const ids = offertes.map((o) => o.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const { data, error } = await sb
+      .from("projecten")
+      .select("offerte_id, status")
+      .in("offerte_id", chunk);
+    if (error) throw error;
+    for (const p of data || []) {
+      const offerteId = (p.offerte_id as string | null) || "";
+      if (!offerteId) continue;
+      if (!marketingSaleIsNetto(p.status as string | null)) {
+        exclude.add(offerteId);
+      }
+    }
+  }
+  if (exclude.size === 0) return offertes;
+  return offertes.filter((o) => !exclude.has(o.id));
+}
 
 export type MarketingMetaRow = {
   datum: string;
@@ -437,6 +503,7 @@ function finalizeMetrics(m: {
   deals: number;
   omzet: number;
   cohortLeads?: number;
+  reachedLeads?: number;
   appointedLeads?: number;
 }): MarketingMetrics {
   const spend = round2(m.spend);
@@ -448,6 +515,7 @@ function finalizeMetrics(m: {
   const roas = safeDiv(omzet, spend);
   const roi = spend > 0 ? (omzet - spend) / spend : null;
   const cohortLeads = m.cohortLeads ?? 0;
+  const reachedLeads = m.reachedLeads ?? 0;
   const appointedLeads = m.appointedLeads ?? 0;
   return {
     spend,
@@ -456,7 +524,9 @@ function finalizeMetrics(m: {
     deals: m.deals,
     omzet,
     cpl: cpl != null ? round2(cpl) : null,
-    leadToAppt: leadToApptPct(appointedLeads, cohortLeads),
+    leadToContact: leadToApptPct(reachedLeads, cohortLeads),
+    reachedLeads,
+    leadToAppt: leadToApptPct(appointedLeads, reachedLeads),
     cohortLeads,
     appointedLeads,
     cpa: cpa != null ? round2(cpa) : null,
@@ -500,10 +570,17 @@ function newAcc(): Acc {
   };
 }
 
-function accToMetrics(a: Acc, appointed: Set<string>): MarketingMetrics {
+function accToMetrics(
+  a: Acc,
+  appointed: Set<string>,
+  reached: Set<string>
+): MarketingMetrics {
   let appointedLeads = 0;
+  let reachedLeads = 0;
   for (const id of a.cohortLeadIds) {
-    if (appointed.has(id)) appointedLeads += 1;
+    const hasAppt = appointed.has(id);
+    if (hasAppt) appointedLeads += 1;
+    if (hasAppt || reached.has(id)) reachedLeads += 1;
   }
   return finalizeMetrics({
     spend: a.spend,
@@ -512,6 +589,7 @@ function accToMetrics(a: Acc, appointed: Set<string>): MarketingMetrics {
     deals: a.deals,
     omzet: a.omzet,
     cohortLeads: a.cohortLeadIds.size,
+    reachedLeads,
     appointedLeads,
   });
 }
@@ -582,6 +660,7 @@ function monthsFromSeries(
       const deals = sorted.reduce((s, w) => s + w.deals, 0);
       const omzet = sorted.reduce((s, w) => s + w.omzet, 0);
       const cohortLeads = sorted.reduce((s, w) => s + w.cohortLeads, 0);
+      const reachedLeads = sorted.reduce((s, w) => s + w.reachedLeads, 0);
       const appointedLeads = sorted.reduce((s, w) => s + w.appointedLeads, 0);
       const startYmdM = sorted[sorted.length - 1]?.startYmd || startYmd;
       const endYmdM = sorted[0]?.endYmd || endYmd;
@@ -597,6 +676,7 @@ function monthsFromSeries(
           deals,
           omzet,
           cohortLeads,
+          reachedLeads,
           appointedLeads,
         }),
         weeks: sorted,
@@ -625,6 +705,7 @@ function sumMetrics(rows: MarketingMetrics[]): MarketingMetrics {
     deals: rows.reduce((s, r) => s + r.deals, 0),
     omzet: rows.reduce((s, r) => s + r.omzet, 0),
     cohortLeads: rows.reduce((s, r) => s + r.cohortLeads, 0),
+    reachedLeads: rows.reduce((s, r) => s + r.reachedLeads, 0),
     appointedLeads: rows.reduce((s, r) => s + r.appointedLeads, 0),
   });
 }
@@ -698,6 +779,104 @@ export function buildChannelsFromCampaigns(
     });
   }
   return out;
+}
+
+function emptyMetricAcc(): {
+  spend: number;
+  leads: number;
+  afspraken: number;
+  deals: number;
+  omzet: number;
+  cohortLeads: number;
+  reachedLeads: number;
+  appointedLeads: number;
+} {
+  return {
+    spend: 0,
+    leads: 0,
+    afspraken: 0,
+    deals: 0,
+    omzet: 0,
+    cohortLeads: 0,
+    reachedLeads: 0,
+    appointedLeads: 0,
+  };
+}
+
+function addMetricAcc(
+  acc: ReturnType<typeof emptyMetricAcc>,
+  row: MarketingMetrics
+): void {
+  acc.spend += row.spend;
+  acc.leads += row.leads;
+  acc.afspraken += row.afspraken;
+  acc.deals += row.deals;
+  acc.omzet += row.omzet;
+  acc.cohortLeads += row.cohortLeads;
+  acc.reachedLeads += row.reachedLeads;
+  acc.appointedLeads += row.appointedLeads;
+}
+
+/** Zelfde campagne of ad over weken optellen, ratios opnieuw uit de som. */
+export function mergeCampaignRows(
+  rows: MarketingCampaignRow[]
+): MarketingCampaignRow[] {
+  const byKey = new Map<
+    string,
+    {
+      source: string;
+      key: string;
+      label: string;
+      acc: ReturnType<typeof emptyMetricAcc>;
+      ads: Map<
+        string,
+        { key: string; label: string; acc: ReturnType<typeof emptyMetricAcc> }
+      >;
+    }
+  >();
+  for (const c of rows) {
+    const id = `${c.source}::${c.key}`;
+    let slot = byKey.get(id);
+    if (!slot) {
+      slot = {
+        source: c.source,
+        key: c.key,
+        label: c.label,
+        acc: emptyMetricAcc(),
+        ads: new Map(),
+      };
+      byKey.set(id, slot);
+    }
+    addMetricAcc(slot.acc, c);
+    for (const ad of c.ads || []) {
+      let adSlot = slot.ads.get(ad.key);
+      if (!adSlot) {
+        adSlot = { key: ad.key, label: ad.label, acc: emptyMetricAcc() };
+        slot.ads.set(ad.key, adSlot);
+      }
+      addMetricAcc(adSlot.acc, ad);
+    }
+  }
+  return [...byKey.values()].map((slot) => ({
+    key: slot.key,
+    label: slot.label,
+    source: slot.source,
+    ads: [...slot.ads.values()].map((ad) => ({
+      key: ad.key,
+      label: ad.label,
+      ...finalizeMetrics(ad.acc),
+    })),
+    ...finalizeMetrics(slot.acc),
+  }));
+}
+
+/** Social / Native / Search voor een hele maand, campagnes over de weken opgeteld. */
+export function channelsForWeeks(
+  weeks: { campaigns?: MarketingCampaignRow[] }[]
+): MarketingChannelGroup[] {
+  return buildChannelsFromCampaigns(
+    mergeCampaignRows(weeks.flatMap((w) => w.campaigns || []))
+  );
 }
 
 export function buildMarketingRapportage(opts: {
@@ -899,14 +1078,27 @@ export function buildMarketingRapportage(opts: {
 
   const appointedLeadIds = new Set<string>();
   for (const a of opts.afspraken || []) {
-    if (a.status === "geannuleerd") continue;
+    if (!afspraakTeltInMarketing(a.status)) continue;
     if (!isNieuwHuisbezoek(a.soort)) continue;
     if (a.lead_id) appointedLeadIds.add(a.lead_id);
   }
 
-  // Afspraken: nieuwe huisbezoeken op created_at (wanneer ingepland)
+  const reachedLeadIds = new Set<string>();
+  for (const l of opts.leads) {
+    if (
+      appointedLeadIds.has(l.id) ||
+      isLiveBereikt({
+        status: l.status ?? null,
+        ingepland_at: null,
+      })
+    ) {
+      reachedLeadIds.add(l.id);
+    }
+  }
+
+  // Afspraken: nieuwe huisbezoeken op created_at (wanneer ingepland), niet geannuleerd
   for (const a of opts.afspraken || []) {
-    if (a.status === "geannuleerd") continue;
+    if (!afspraakTeltInMarketing(a.status)) continue;
     if (!isNieuwHuisbezoek(a.soort)) continue;
     const at = a.created_at || a.start_at;
     if (!at) continue;
@@ -928,7 +1120,7 @@ export function buildMarketingRapportage(opts: {
     if (dsm) ensureSourceAcc(dsm, source).afspraken += 1;
   }
 
-  // Deals / omzet (DB, via lead-campagne)
+  // Deals / omzet (DB, via lead-campagne). Alleen netto: geen hold, geen annulering.
   for (const o of opts.offertes) {
     if (o.status !== "ondertekend" || !o.ondertekend_op) continue;
     const ymd = ymdFromIso(o.ondertekend_op);
@@ -981,7 +1173,7 @@ export function buildMarketingRapportage(opts: {
             .map(([adKey, adAcc]) => ({
               key: adKey,
               label: adKey,
-              ...accToMetrics(adAcc, appointedLeadIds),
+              ...accToMetrics(adAcc, appointedLeadIds, reachedLeadIds),
             }))
             .filter(
               (ad) =>
@@ -996,7 +1188,7 @@ export function buildMarketingRapportage(opts: {
           label: campKey,
           source,
           ads,
-          ...accToMetrics(a, appointedLeadIds),
+          ...accToMetrics(a, appointedLeadIds, reachedLeadIds),
         };
         if (
           row.spend > 0 ||
@@ -1020,7 +1212,7 @@ export function buildMarketingRapportage(opts: {
         label: format(noonAmsterdamFromYmd(ymd), "EEE d MMM", { locale: nl }),
         startYmd: ymd,
         endYmd: ymd,
-        ...accToMetrics(da, appointedLeadIds),
+        ...accToMetrics(da, appointedLeadIds, reachedLeadIds),
       });
     }
     return {
@@ -1028,7 +1220,7 @@ export function buildMarketingRapportage(opts: {
       label: w.label,
       startYmd: w.startYmd,
       endYmd: w.endYmd,
-      ...accToMetrics(acc, appointedLeadIds),
+      ...accToMetrics(acc, appointedLeadIds, reachedLeadIds),
       campaigns: sortedCampaigns,
       channels,
       days,
@@ -1044,6 +1236,7 @@ export function buildMarketingRapportage(opts: {
     deals: series.reduce((s, w) => s + w.deals, 0),
     omzet: series.reduce((s, w) => s + w.omzet, 0),
     cohortLeads: series.reduce((s, w) => s + w.cohortLeads, 0),
+    reachedLeads: series.reduce((s, w) => s + w.reachedLeads, 0),
     appointedLeads: series.reduce((s, w) => s + w.appointedLeads, 0),
   });
 
@@ -1085,7 +1278,7 @@ export function buildMarketingRapportage(opts: {
             }),
             startYmd: ymd,
             endYmd: ymd,
-            ...accToMetrics(da, appointedLeadIds),
+            ...accToMetrics(da, appointedLeadIds, reachedLeadIds),
           });
         }
         const overallWeek = series[wi];
@@ -1097,7 +1290,7 @@ export function buildMarketingRapportage(opts: {
           label: w.label,
           startYmd: w.startYmd,
           endYmd: w.endYmd,
-          ...accToMetrics(acc, appointedLeadIds),
+          ...accToMetrics(acc, appointedLeadIds, reachedLeadIds),
           campaigns: sourceCamps,
           channels: buildChannelsFromCampaigns(sourceCamps),
           days,
@@ -1124,6 +1317,7 @@ export function buildMarketingRapportage(opts: {
         deals: srcSeries.reduce((s, w) => s + w.deals, 0),
         omzet: srcSeries.reduce((s, w) => s + w.omzet, 0),
         cohortLeads: srcSeries.reduce((s, w) => s + w.cohortLeads, 0),
+        reachedLeads: srcSeries.reduce((s, w) => s + w.reachedLeads, 0),
         appointedLeads: srcSeries.reduce((s, w) => s + w.appointedLeads, 0),
       });
       const meta = sourceMeta(source, cfgFlags);

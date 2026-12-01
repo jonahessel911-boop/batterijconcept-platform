@@ -1,0 +1,9 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:BatterijConcept
+ORG:BatterijConcept
+TEL;TYPE=WORK,VOICE:+31858001645
+EMAIL;TYPE=INTERNET:info@batterijconcept.nl
+URL:https://batterijconcept.nl
+ADR;TYPE=WORK:;;Daltonlaan 500;Utrecht;;3584 BK;Nederland
+END:VCARD

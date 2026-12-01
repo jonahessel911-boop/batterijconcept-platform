@@ -47,6 +47,8 @@ export type PurchasingOrder = {
   installatie_at: string | null;
   materiaal_leverdatum: string | null;
   inkoop_extra_notities?: string | null;
+  /** Schouw-fase wijkt af van de omvormer op de offerte. Bestellen staat dicht. */
+  fase_afwijking?: { melding: string; regel: string } | null;
   summary: {
     te_kopen: number;
     besteld: number;

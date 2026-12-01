@@ -242,7 +242,7 @@ export async function ensureWarmtefondsOperatorForPerson(
 export const WF_PORTAL_PROJECT_SELECT = `
   id, project_nummer, titel, status, betaalwijze, lead_id, offerte_id,
   financiering_status, warmtefonds_afspraak_at, warmtefonds_aangevraagd_at,
-  warmtefonds_contact_pogingen, warmtefonds_notities, notities,
+  warmtefonds_notities, notities,
   backoffice_notitie, hold_sales_deadline_at, created_at, updated_at,
   leads(
     id, naam, email, telefoon, lead_number,

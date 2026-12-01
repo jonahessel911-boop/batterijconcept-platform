@@ -20,13 +20,15 @@ const APEX_HANDLES: Record<string, string> = {
   "smile-g3-bat-9.3s": "alphaess-bat-9-3-kwh",
   "smile-g3-bat-9,3s": "alphaess-bat-9-3-kwh",
   "smile-g3-s5-inv": "alphaess-smile-g3-5kw-omvormer-1-fase",
-  "smile-g3-t10-inv": "alphaess-smile-g3-10-kw-omvormer-3-fase",
+  "smile-g3-t10-inv":
+    "alphaess-smile-g3-10-kw-omvormer-3-fase-inclusief-single-column-multitower-cable",
   "bb-plus": "alphaess-backup-box-bb-plus",
 };
 
 const HANDLE_BAT = "alphaess-bat-9-3-kwh";
 const HANDLE_OMV_S5 = "alphaess-smile-g3-5kw-omvormer-1-fase";
-const HANDLE_OMV_T10 = "alphaess-smile-g3-10-kw-omvormer-3-fase";
+const HANDLE_OMV_T10 =
+  "alphaess-smile-g3-10-kw-omvormer-3-fase-inclusief-single-column-multitower-cable";
 
 function normalizeKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, "-");
@@ -90,23 +92,29 @@ function handleFromNaam(naam: string): string | null {
   return null;
 }
 
+/** Shopify-handle van het Apex-product, of null als we het niet kennen. */
+export function apexProductHandle(
+  sku?: string | null,
+  naam?: string | null
+): string | null {
+  const skuKey = sku ? normalizeKey(sku) : "";
+  const label = (naam || "").trim();
+
+  if (skuKey && APEX_HANDLES[skuKey]) return APEX_HANDLES[skuKey];
+
+  const fromPackage = skuKey ? handleFromPackageSku(skuKey, label) : null;
+  if (fromPackage) return fromPackage;
+
+  return label ? handleFromNaam(label) : null;
+}
+
 /** Productpagina of zoekresultaat op Apex. */
 export function apexProductUrl(
   sku?: string | null,
   naam?: string | null
 ): string {
-  const skuKey = sku ? normalizeKey(sku) : "";
-  const label = (naam || "").trim();
-
-  if (skuKey && APEX_HANDLES[skuKey]) {
-    return productUrl(APEX_HANDLES[skuKey]);
-  }
-
-  const fromPackage = skuKey ? handleFromPackageSku(skuKey, label) : null;
-  if (fromPackage) return productUrl(fromPackage);
-
-  const fromNaam = label ? handleFromNaam(label) : null;
-  if (fromNaam) return productUrl(fromNaam);
+  const handle = apexProductHandle(sku, naam);
+  if (handle) return productUrl(handle);
 
   const q = (sku || naam || "").trim();
   if (!q) return `${APEX_BASE}/collections/merk-alphaess`;

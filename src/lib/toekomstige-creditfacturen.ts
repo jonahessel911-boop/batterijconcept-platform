@@ -188,7 +188,7 @@ export async function buildToekomstigeVerkoperCreditfacturen(
     status: string | null;
   };
 
-  let [{ data: already }, { data: leads }, { data: offertes, error: offErr }, { data: projects }] =
+  const [{ data: already }, { data: leads }, { data: offertes }, { data: projects }] =
     await Promise.all([
       facIds.length
         ? sb
@@ -204,7 +204,7 @@ export async function buildToekomstigeVerkoperCreditfacturen(
       offIds.length
         ? sb
             .from("offertes")
-            .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, commissie_pct, notities")
+            .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities")
             .in("id", offIds)
         : Promise.resolve({ data: [] as OfferteRow[], error: null }),
       leadIds.length
@@ -214,17 +214,6 @@ export async function buildToekomstigeVerkoperCreditfacturen(
             .in("lead_id", leadIds)
         : Promise.resolve({ data: [] as ProjectRow[] }),
     ]);
-  if (
-    offIds.length &&
-    (offErr?.code === "42703" || offErr?.message?.includes("commissie_pct"))
-  ) {
-    const retry = await sb
-      .from("offertes")
-      .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities")
-      .in("id", offIds);
-    offertes = retry.data;
-  }
-
   /** lead_id / offerte_id → hold of annulering */
   const blockedLeadIds = new Set<string>();
   const blockedOfferteIds = new Set<string>();

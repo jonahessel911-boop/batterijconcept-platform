@@ -4,6 +4,12 @@ export const SCHOUW_DUUR_MINUTEN = 30;
 export const INSTALLATIE_DUUR_MINUTEN = 240;
 /** Ochtend-installatie 08–12 */
 export const INSTALLATIE_OCHTEND_DUUR_MINUTEN = 240;
+/** Wat de planner toont: start 08:00, ongeveer klaar om 15:00. */
+export const INSTALLATIE_START_UUR = "08:00";
+export const INSTALLATIE_KLAAR_ONGEVEER_UUR = "15:00";
+export const INSTALLATIE_BEZIG_TOT_LABEL = "08:00 – ±15:00";
+export const INSTALLATIE_BEZIG_TOT_UITLEG =
+  "Ongeveer tot 15:00 bezig, soms eerder klaar.";
 /** Middag-installatie 13–17 */
 export const INSTALLATIE_MIDDAG_DUUR_MINUTEN = 240;
 export const SERVICE_DUUR_MINUTEN = 60; // 1 uur

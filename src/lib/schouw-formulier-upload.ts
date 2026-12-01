@@ -8,6 +8,7 @@ import {
   parseMontageAccessoire,
   type MateriaalChecks,
 } from "@/lib/project-inkoop-checklist";
+import { schouwFaseChecksPatch } from "@/lib/schouw-offerte-fase";
 import {
   validateSchouwFormulierHandtekening,
   type SchouwFormulierData,
@@ -80,44 +81,60 @@ export async function generateAndUploadSchouwFormulier(
   const montage = parseMontageAccessoire(data.montageAccessoire);
   const inkoopExtra = (data.inkoopExtraNotities || "").trim();
 
-  // Purchasing: baseplate ↔ wall bracket + optionele inkoop-notities (niet in PDF).
+  // Purchasing: baseplate ↔ wall bracket + fase vs offerte (niet in PDF).
   const { data: projectRow } = await sb
     .from("projecten")
-    .select("materiaal_checks, schouw_notities")
+    .select("materiaal_checks, schouw_notities, offerte_id")
     .eq("id", projectId)
     .maybeSingle();
+
+  const offerteId =
+    (projectRow as { offerte_id?: string | null } | null)?.offerte_id || null;
+  let offerteRegels: { omschrijving: string | null }[] = [];
+  if (offerteId) {
+    const { data: regelRows } = await sb
+      .from("offerte_regels")
+      .select("omschrijving")
+      .eq("offerte_id", offerteId);
+    offerteRegels = (regelRows || []) as { omschrijving: string | null }[];
+  }
 
   const patch: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
   };
   if (notitie) patch.schouw_notities = notitie;
 
+  let checks = {
+    ...((projectRow?.materiaal_checks || {}) as MateriaalChecks),
+  };
   if (montage) {
-    const prevChecks = (projectRow?.materiaal_checks ||
-      {}) as MateriaalChecks;
-    patch.materiaal_checks = applySchouwMontageToChecks(
-      prevChecks,
-      montage,
-      inkoopExtra || null
-    );
+    checks = applySchouwMontageToChecks(checks, montage, inkoopExtra || null);
   } else if (inkoopExtra) {
-    const prevChecks = {
-      ...((projectRow?.materiaal_checks || {}) as MateriaalChecks),
-    };
-    prevChecks.__inkoop_extra_notities = inkoopExtra;
-    patch.materiaal_checks = prevChecks;
+    checks.__inkoop_extra_notities = inkoopExtra;
   }
+  checks = {
+    ...checks,
+    ...schouwFaseChecksPatch(
+      {
+        typeAansluiting: data.typeAansluiting,
+        modelOmvormer: data.modelOmvormer,
+      },
+      offerteRegels
+    ),
+  };
+  patch.materiaal_checks = checks;
 
-  if (Object.keys(patch).length > 1) {
-    await sb.from("projecten").update(patch).eq("id", projectId);
-  }
+  await sb.from("projecten").update(patch).eq("id", projectId);
 
   const statusAdvance = await maybeAdvanceProjectNaSchouw(sb, projectId);
+  const advancedProject = statusAdvance?.project || null;
 
   return {
     foto: result.foto,
     status_advance: statusAdvance,
-    project: statusAdvance?.project || null,
+    project: advancedProject
+      ? { ...advancedProject, materiaal_checks: checks }
+      : { id: projectId, materiaal_checks: checks },
   };
 }
 

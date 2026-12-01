@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { errMessage } from "@/lib/errors";
-import { adresRegel, formatDateTimeNl } from "@/lib/format";
+import { adresRegel, AMSTERDAM_TZ, formatDateTimeNl } from "@/lib/format";
 import { appBaseUrl, monteurCcEmail, sendEmail } from "@/lib/email/postmark";
 import { replyToForLeadAdviseur } from "@/lib/email/adviseur-reply-to";
 import {
@@ -12,6 +13,7 @@ import {
 import { logLeadEvent } from "@/lib/lead-events";
 import { feestdagPlanningFout } from "@/lib/nl-feestdagen";
 import { statusNaInstallatieInplannen } from "@/lib/project-status-config";
+import { metGearchiveerdeAfspraak } from "@/lib/oplever-formulier";
 
 export const runtime = "nodejs";
 
@@ -62,7 +64,7 @@ export async function POST(
     const { data: project, error: projErr } = await sb
       .from("projecten")
       .select(
-        "id, status, betaalwijze, installatie_partner_id, installatie_at, installatie_koppel_id, monteur, installatie_gcal_event_id, installatie_notities"
+        "id, status, betaalwijze, installatie_partner_id, installatie_at, installatie_koppel_id, monteur, installatie_gcal_event_id, installatie_notities, oplever_formulier"
       )
       .eq("id", id)
       .single();
@@ -132,6 +134,32 @@ export async function POST(
       }
     }
 
+    if (koppelId) {
+      const dag = formatInTimeZone(installatieAt, AMSTERDAM_TZ, "yyyy-MM-dd");
+      const dagStart = fromZonedTime(`${dag}T00:00:00`, AMSTERDAM_TZ).toISOString();
+      const dagEind = fromZonedTime(`${dag}T23:59:59`, AMSTERDAM_TZ).toISOString();
+      const { data: alBezet, error: bezetErr } = await sb
+        .from("projecten")
+        .select("id")
+        .eq("installatie_koppel_id", koppelId)
+        .gte("installatie_at", dagStart)
+        .lte("installatie_at", dagEind)
+        .neq("id", id)
+        .limit(1);
+      if (bezetErr) {
+        return NextResponse.json(
+          { error: "Installatie opslaan mislukt", detail: bezetErr.message },
+          { status: 500 }
+        );
+      }
+      if (alBezet && alBezet.length > 0) {
+        return NextResponse.json(
+          { error: "Dit team heeft die dag al een installatie." },
+          { status: 409 }
+        );
+      }
+    }
+
     const tijdGewijzigd =
       Boolean(vorigeInstallatieAt) &&
       Math.abs(
@@ -163,6 +191,17 @@ export async function POST(
       installatie_mail_klant_verstuurd: false,
       installatie_mail_partner_verstuurd: false,
     };
+    if (
+      String((project as { status?: string | null }).status || "") ===
+      "vervolginstallatie"
+    ) {
+      const archived = metGearchiveerdeAfspraak(
+        (project as { oplever_formulier?: unknown }).oplever_formulier,
+        vorigeInstallatieAt,
+        (project as { monteur?: string | null }).monteur
+      );
+      if (archived) updatePatch.oplever_formulier = archived;
+    }
 
     let { data: updated, error: updateErr } = await sb
       .from("projecten")

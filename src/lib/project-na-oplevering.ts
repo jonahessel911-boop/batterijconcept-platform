@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ProjectStatus } from "@/types/database";
 import { isOpleveringsrapportBewijs } from "@/lib/project-documenten";
 import { snapshotIsOpleverFormulier } from "@/lib/installatie-opgeleverd";
+import { parseOpleverFormulierSnapshot } from "@/lib/oplever-formulier";
 
 export { installatieIsOpgeleverd } from "@/lib/installatie-opgeleverd";
 
@@ -57,6 +58,41 @@ async function adviseurCommissieTrancheB(
   return ensureAdviseurCommissieTrancheB(sb, projectId);
 }
 
+/**
+ * Eerste opleverformulier maakt de restcommissie rijp.
+ * Een vervolginstallatie zet de order niet op after sale, maar de
+ * opleverdatum telt wél voor tranche B (concept, pas na gesloten creditweek).
+ */
+async function eersteOpleveringTrancheB(
+  sb: SupabaseClient,
+  projectId: string,
+  voltooidAt: string | null | undefined
+) {
+  if (!voltooidAt) {
+    const { error } = await sb
+      .from("projecten")
+      .update({ installatie_voltooid_at: new Date().toISOString() })
+      .eq("id", projectId);
+    if (error) {
+      console.error(
+        "installatie_voltooid_at (eerste oplevering):",
+        error.message
+      );
+    }
+  }
+  try {
+    const advCf = await adviseurCommissieTrancheB(sb, projectId);
+    if (!advCf.ok) {
+      console.error(
+        "ensureAdviseurCommissieTrancheB:",
+        advCf.error || advCf.skipped
+      );
+    }
+  } catch (e) {
+    console.error("ensureAdviseurCommissieTrancheB:", e);
+  }
+}
+
 const AFTER_SALE_OVERSLAAN = new Set([
   "annulering",
   "hold_sales_actie",
@@ -71,16 +107,21 @@ export function projectMoetNaarAfterSale(project: {
   if (
     AFTER_SALE_OVERSLAAN.has(st) ||
     st === "after_sale" ||
-    st === "afgerond"
+    st === "afgerond" ||
+    st === "vervolginstallatie"
   ) {
     return false;
   }
+  const snap = parseOpleverFormulierSnapshot(project.oplever_formulier);
+  if (snap?.vervolgNodig) return false;
   return snapshotIsOpleverFormulier(project.oplever_formulier);
 }
 
 type OpleverAdvanceOpts = {
   /** Standaard: mail alleen bij eerste afronding (nog geen voltooid_at). */
   sendKlantMail?: boolean;
+  /** Alleen een nieuw opleverformulier mag een afgeronde order terugzetten. */
+  fromOpleverFormulier?: boolean;
 };
 
 /**
@@ -151,6 +192,63 @@ export async function maybeAdvanceProjectNaOplevering(
     return { advanced: false, from: current, to: null };
   }
 
+  const snap = parseOpleverFormulierSnapshot(
+    (project as { oplever_formulier?: unknown }).oplever_formulier
+  );
+  if (snap?.vervolgNodig) {
+    const alAfgerond =
+      current === "after_sale" ||
+      current === "afgerond" ||
+      current === "review_gevraagd";
+    const laatstaan =
+      current === "vervolginstallatie" ||
+      current === "annulering" ||
+      current === "hold_sales_actie" ||
+      (alAfgerond && !opts?.fromOpleverFormulier);
+    if (laatstaan && !(alAfgerond && !opts?.fromOpleverFormulier)) {
+      if (current === "vervolginstallatie") {
+        await eersteOpleveringTrancheB(
+          sb,
+          projectId,
+          (project as { installatie_voltooid_at?: string | null })
+            .installatie_voltooid_at
+        );
+      }
+      return {
+        advanced: false,
+        from: current,
+        to: current === "vervolginstallatie" ? "vervolginstallatie" : null,
+      };
+    }
+    if (!laatstaan) {
+      const voltooidAt =
+        (project as { installatie_voltooid_at?: string | null })
+          .installatie_voltooid_at || new Date().toISOString();
+      const { data: updated, error: vervolgErr } = await sb
+        .from("projecten")
+        .update({
+          status: "vervolginstallatie",
+          installatie_voltooid_at: voltooidAt,
+        })
+        .eq("id", projectId)
+        .select(
+          "*, leads(naam, email, telefoon, lead_number, postcode, huisnummer, toevoeging, straat, plaats), installatie_partners(id, naam, email, telefoon), offertes(id, offerte_nummer, totaal_inc_btw)"
+        )
+        .maybeSingle();
+      if (vervolgErr) {
+        console.error("vervolginstallatie status:", vervolgErr.message);
+        return { advanced: false, from: current, to: null };
+      }
+      await eersteOpleveringTrancheB(sb, projectId, voltooidAt);
+      return {
+        advanced: true,
+        from: current,
+        to: "vervolginstallatie",
+        project: updated,
+      };
+    }
+  }
+
   // Al in after sale: taken + concept-CF alsnog zekerstellen
   if (current === "after_sale") {
     await ensureOpleveringAfrondTaken(sb, projectId, current);
@@ -169,6 +267,12 @@ export async function maybeAdvanceProjectNaOplevering(
     } catch (e) {
       console.error("ensurePartnerInstallatieCreditfactuur:", e);
     }
+    await eersteOpleveringTrancheB(
+      sb,
+      projectId,
+      (project as { installatie_voltooid_at?: string | null })
+        .installatie_voltooid_at
+    );
     return {
       advanced: false,
       from: current,

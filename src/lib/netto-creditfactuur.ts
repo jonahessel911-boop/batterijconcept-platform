@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   NETTO_AANBETALING_COMMISSIE,
-  commissiePctToFraction,
   commissieTrancheA,
   commissieTrancheB,
   isAanbetalingFactuur,
@@ -13,7 +12,6 @@ import {
   creditWeekFromDate,
   previousCreditWeek,
   weekBeforePreviousCreditWeek,
-  formatCreditFactuurNummer,
   formatCreditFactuurNummerSalesWeek,
   isCreditWeekAfgesloten,
   isSalesWeekFactuurNummer,
@@ -50,29 +48,12 @@ async function fetchOfferteVoorCommissie(
   commissie_pct?: number | null;
   notities?: string | null;
 } | null> {
-  const full = await sb
+  const core = await sb
     .from("offertes")
-    .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, commissie_pct, notities")
+    .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities")
     .eq("id", offerteId)
     .maybeSingle();
-  if (
-    !full.error &&
-    full.data
-  ) {
-    return full.data;
-  }
-  if (
-    full.error?.code === "42703" ||
-    full.error?.message?.includes("commissie_pct")
-  ) {
-    const core = await sb
-      .from("offertes")
-      .select("id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities")
-      .eq("id", offerteId)
-      .maybeSingle();
-    return core.data;
-  }
-  return full.data;
+  return core.data;
 }
 
 async function omzetExFromOfferte(
@@ -751,7 +732,11 @@ export function magWoensdagVersturen(cf: {
   return Number(cf.aantal_aanbetalingen) > 0 || Boolean(cf.has_regels);
 }
 
-/** Tranche B pas ná echte installatie-voltooid (of latere afrondstatus). */
+/**
+ * Tranche B zodra de installatie de eerste keer is opgeleverd.
+ * Een open vervolginstallatie houdt de restcommissie niet tegen:
+ * het eerste opleverformulier zet `installatie_voltooid_at`.
+ */
 export function isProjectKlaarVoorTrancheB(project: {
   status?: string | null;
   installatie_voltooid_at?: string | null;
@@ -760,6 +745,7 @@ export function isProjectKlaarVoorTrancheB(project: {
   const s = String(project.status || "");
   return (
     s === "installatie_voltooid" ||
+    s === "vervolginstallatie" ||
     s === "after_sale" ||
     s === "review_gevraagd" ||
     s === "afgerond" ||
@@ -768,8 +754,9 @@ export function isProjectKlaarVoorTrancheB(project: {
 }
 
 /**
- * Rest-commissie (tranche B = adviseur-% omzet ex − tranche A) bij installatie voltooid.
- * Maakt concept; versturen gebeurt woensdag via `runWoensdagCommissieBatch`.
+ * Rest-commissie (tranche B = adviseur-% omzet ex − tranche A).
+ * Trigger: eerste opleverformulier, ook als er nog een vervolginstallatie openstaat.
+ * Maakt een concept op de creditweek van die oplevering; versturen doet de woensdag-batch.
  */
 export async function ensureAdviseurCommissieTrancheB(
   sb: SupabaseClient,
@@ -785,27 +772,13 @@ export async function ensureAdviseurCommissieTrancheB(
   bedrag?: number;
 }> {
   const autoVerstuur = opts?.autoVerstuur === true;
-  let { data: project, error: pErr } = await sb
+  const { data: project, error: pErr } = await sb
     .from("projecten")
     .select(
-      "id, project_nummer, status, lead_id, offerte_id, installatie_voltooid_at, leads(id, naam, adviseur_id), offertes(id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, commissie_pct, notities)"
+      "id, project_nummer, status, lead_id, offerte_id, installatie_voltooid_at, leads(id, naam, adviseur_id), offertes(id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities)"
     )
     .eq("id", projectId)
     .maybeSingle();
-  if (
-    pErr?.code === "42703" ||
-    pErr?.message?.includes("commissie_pct")
-  ) {
-    const retry = await sb
-      .from("projecten")
-      .select(
-        "id, project_nummer, status, lead_id, offerte_id, installatie_voltooid_at, leads(id, naam, adviseur_id), offertes(id, offerte_nummer, subtotaal_ex_btw, totaal_inc_btw, notities)"
-      )
-      .eq("id", projectId)
-      .maybeSingle();
-    project = retry.data as typeof project;
-    pErr = retry.error;
-  }
 
   if (pErr || !project) {
     return { ok: false, error: pErr?.message || "Project niet gevonden" };
@@ -879,38 +852,6 @@ export async function ensureAdviseurCommissieTrancheB(
   fee = applyMaxFee(fee, adv.max_factuur_bedrag);
 
   const tag = offerteTrancheBTag(off.offerte_nummer);
-  const { data: existing } = await sb
-    .from("adviseur_creditfacturen")
-    .select("id, status")
-    .eq("adviseur_id", adv.id)
-    .neq("status", "geannuleerd")
-    .ilike("notities", `%${tag}%`)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (existing?.id) {
-    if (existing.status === "concept" && autoVerstuur) {
-      const mailed = await tryVerstuur(sb, existing.id as string);
-      return {
-        ok: true,
-        created: false,
-        creditfactuur_id: existing.id as string,
-        mailed,
-        bedrag: fee,
-        skipped: "al_bestaat",
-      };
-    }
-    return {
-      ok: true,
-      created: false,
-      creditfactuur_id: existing.id as string,
-      skipped: "al_bestaat",
-      bedrag: fee,
-    };
-  }
-
-  const amounts = bedragenMetBtw(fee);
   const eventAt =
     (project as { installatie_voltooid_at?: string | null })
       .installatie_voltooid_at || new Date().toISOString();
@@ -918,78 +859,146 @@ export async function ensureAdviseurCommissieTrancheB(
   if (!isCreditWeekAfgesloten(weekInfo)) {
     return { ok: true, skipped: "week_nog_open", bedrag: fee };
   }
-  const factuurNummer = formatCreditFactuurNummer(
-    weekInfo.jaar,
-    "restbetaling",
-    off.offerte_nummer
-  );
-  const betaaldag = weekInfo.betaalWoensdag;
-  const trancheA = commissieTrancheA(omzetEx, pct);
-  const pctLabel = Math.round(commissiePctToFraction(pct) * 100);
 
-  const { data: created, error: createErr } = await sb
-    .from("adviseur_creditfacturen")
-    .insert({
-      adviseur_id: adv.id,
-      factuur_nummer: factuurNummer,
-      status: "concept",
-      week_jaar: weekInfo.jaar,
-      week_nummer: weekInfo.week,
-      periode_van: weekInfo.van,
-      periode_tot: weekInfo.tot,
-      aantal_aanbetalingen: 1,
-      bedrag_ex_btw: amounts.bedrag_ex_btw,
-      btw_bedrag: amounts.btw_bedrag,
-      bedrag_inc_btw: amounts.bedrag_inc_btw,
-      factuurdatum: betaaldag,
-      notities: [
-        tag,
-        `Commissie restant (€${fee} excl. btw = ${pctLabel}% − €${trancheA}) · Offerte ${off.offerte_nummer}`,
-        project.project_nummer
-          ? `Project ${project.project_nummer}`
-          : null,
-        lead.naam ? `Klant ${lead.naam}` : null,
-        `Netto sale · verwerking woensdag ${betaaldag} · + 21% btw`,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    })
-    .select("id")
-    .single();
+  const { data: tagRegels } = await sb
+    .from("adviseur_creditfactuur_regels")
+    .select("id, creditfactuur_id, adviseur_creditfacturen(id, status, factuur_nummer)")
+    .ilike("omschrijving", `%${tag}%`)
+    .limit(10);
 
-  if (createErr || !created) {
-    if (createErr?.code === "23505") {
-      const { data: again } = await sb
-        .from("adviseur_creditfacturen")
-        .select("id")
-        .eq("factuur_nummer", factuurNummer)
-        .maybeSingle();
-      if (again?.id) {
-        return {
-          ok: true,
-          created: false,
-          creditfactuur_id: again.id as string,
-          skipped: "al_bestaat",
-          bedrag: fee,
-        };
-      }
-    }
+  for (const regel of tagRegels || []) {
+    const cfRaw = (regel as { adviseur_creditfacturen?: unknown })
+      .adviseur_creditfacturen;
+    const cf = Array.isArray(cfRaw) ? cfRaw[0] : cfRaw;
+    const status = (cf as { status?: string } | null)?.status || "";
+    if (status === "geannuleerd") continue;
     return {
-      ok: false,
-      error: createErr?.message || "Tranche B creditfactuur mislukt",
+      ok: true,
+      created: false,
+      creditfactuur_id: regel.creditfactuur_id as string,
+      skipped: "al_bestaat",
+      bedrag: fee,
     };
   }
 
-  const mailed = autoVerstuur
-    ? await tryVerstuur(sb, created.id as string)
-    : false;
+  const { data: losConcept } = await sb
+    .from("adviseur_creditfacturen")
+    .select("id, status, factuur_nummer")
+    .eq("adviseur_id", adv.id)
+    .eq("status", "concept")
+    .ilike("notities", `%${tag}%`)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const weekCf = await findOrCreateWeekSalesCreditfactuur(sb, {
+    adviseurId: adv.id,
+    week: weekInfo,
+  });
+  if (!weekCf.id) {
+    return { ok: false, error: weekCf.error || "Weekfactuur aanmaken mislukt" };
+  }
+  if (weekCf.status !== "concept") {
+    return {
+      ok: true,
+      created: false,
+      creditfactuur_id: losConcept?.id as string | undefined,
+      skipped: "weekfactuur_al_verwerkt",
+      bedrag: fee,
+    };
+  }
+
+  const { error: regelErr } = await sb.from("adviseur_creditfactuur_regels").insert({
+    creditfactuur_id: weekCf.id,
+    factuur_id: null,
+    lead_id: lead.id,
+    bedrag: fee,
+    omschrijving: [
+      "Commissie restant",
+      lead.naam,
+      `Offerte ${off.offerte_nummer}`,
+      project.project_nummer ? `Project ${project.project_nummer}` : null,
+      tag,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  });
+
+  if (regelErr) {
+    return { ok: false, error: regelErr.message };
+  }
+
+  await recalcAdviseurCreditfactuurFromRegels(sb, weekCf.id);
+
+  if (losConcept?.id && losConcept.id !== weekCf.id) {
+    await sb
+      .from("adviseur_creditfacturen")
+      .update({
+        status: "geannuleerd",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", losConcept.id)
+      .eq("status", "concept");
+  }
+
+  const mailed = autoVerstuur ? await tryVerstuur(sb, weekCf.id) : false;
   return {
     ok: true,
     created: true,
-    creditfactuur_id: created.id as string,
+    creditfactuur_id: weekCf.id,
     mailed,
     bedrag: fee,
   };
+}
+
+/**
+ * Concept-restcommissie voor opleveringen in één afgesloten creditweek.
+ * Verstuurt niets. Eerste opleverformulier telt, ook bij een open vervolg.
+ */
+export async function ensureTrancheBConceptenVoorWeek(
+  sb: SupabaseClient,
+  week: CreditWeek
+): Promise<{ checked: number; created: number; errors: string[] }> {
+  const out = { checked: 0, created: 0, errors: [] as string[] };
+  const weekStartIso = fromZonedTime(
+    `${week.van}T00:00:00`,
+    AMSTERDAM_TZ
+  ).toISOString();
+  const weekEndIso = fromZonedTime(
+    `${week.tot}T23:59:59.999`,
+    AMSTERDAM_TZ
+  ).toISOString();
+
+  const { data: nettoProjects, error: nettoErr } = await sb
+    .from("projecten")
+    .select("id, project_nummer, status, installatie_voltooid_at")
+    .not("installatie_voltooid_at", "is", null)
+    .gte("installatie_voltooid_at", weekStartIso)
+    .lte("installatie_voltooid_at", weekEndIso)
+    .limit(2000);
+
+  if (nettoErr) {
+    out.errors.push(nettoErr.message);
+    return out;
+  }
+
+  for (const p of nettoProjects || []) {
+    if (!isProjectKlaarVoorTrancheB(p)) continue;
+    out.checked += 1;
+    const r = await ensureAdviseurCommissieTrancheB(sb, p.id as string, {
+      autoVerstuur: false,
+    });
+    if (!r.ok) {
+      out.errors.push(`${p.project_nummer || p.id}: ${r.error || "fout"}`);
+    } else if (r.created) {
+      out.created += 1;
+    } else if (r.skipped === "zzp_gegevens_incompleet") {
+      out.errors.push(
+        `${p.project_nummer || p.id}: ZZP-gegevens incompleet (bedrijfsnaam/KvK/IBAN)`
+      );
+    }
+  }
+  return out;
 }
 
 export type WoensdagCommissieBatchResult = {
@@ -1059,47 +1068,10 @@ export async function runWoensdagCommissieBatch(
     }
   }
 
-  // 2) Netto sales = installatie voltooid in vorige week (alleen dan tranche B)
-  const weekStartIso = fromZonedTime(
-    `${week.van}T00:00:00`,
-    AMSTERDAM_TZ
-  ).toISOString();
-  const weekEndIso = fromZonedTime(
-    `${week.tot}T23:59:59.999`,
-    AMSTERDAM_TZ
-  ).toISOString();
-
-  const { data: nettoProjects, error: nettoErr } = await sb
-    .from("projecten")
-    .select("id, project_nummer, status, installatie_voltooid_at")
-    .not("installatie_voltooid_at", "is", null)
-    .gte("installatie_voltooid_at", weekStartIso)
-    .lte("installatie_voltooid_at", weekEndIso)
-    .limit(2000);
-
-  if (nettoErr) {
-    result.ok = false;
-    result.netto.errors.push(nettoErr.message);
-  } else {
-    for (const p of nettoProjects || []) {
-      if (!isProjectKlaarVoorTrancheB(p)) continue;
-      result.netto.checked += 1;
-      const r = await ensureAdviseurCommissieTrancheB(sb, p.id as string, {
-        autoVerstuur: false,
-      });
-      if (!r.ok) {
-        result.netto.errors.push(
-          `${p.project_nummer || p.id}: ${r.error || "fout"}`
-        );
-      } else if (r.created) {
-        result.netto.created += 1;
-      } else if (r.skipped === "zzp_gegevens_incompleet") {
-        result.netto.errors.push(
-          `${p.project_nummer || p.id}: ZZP-gegevens incompleet (bedrijfsnaam/KvK/IBAN)`
-        );
-      }
-    }
-  }
+  // 2) Restcommissie: eerste oplevering in de verwerkte week (ook met vervolg)
+  const netto = await ensureTrancheBConceptenVoorWeek(sb, week);
+  result.netto = netto;
+  if (netto.errors.length) result.ok = false;
 
   // 2b) Bel- + opscommissie-concepten voor vorige week
   try {

@@ -92,6 +92,7 @@ export type ProjectStatusKey =
   | "materiaal_besteld"
   | "installatie_ingepland"
   | "installatie_voltooid"
+  | "vervolginstallatie"
   | "after_sale"
   | "review_gevraagd"
   | "afgerond"
@@ -330,7 +331,16 @@ export const PROJECT_STATUS_DEFS: ProjectStatusDef[] = [
     fase: "uitvoering",
     scope: "beide",
     inPipeline: true,
-    /** Opleverformulier gezet → after_sale (overstap + BTW + review). */
+    /** Opleverformulier zonder restwerk → after_sale. */
+    taak: null,
+  },
+  {
+    key: "vervolginstallatie",
+    label: "Vervolginstallatie",
+    fase: "uitvoering",
+    scope: "beide",
+    inPipeline: true,
+    /** Backoffice koopt in en plant de volgende installatie op dit project. */
     taak: null,
   },
   {
@@ -432,6 +442,7 @@ export function projectPipelineFor(
       "materiaal_besteld",
       "installatie_ingepland",
       "installatie_voltooid",
+      "vervolginstallatie",
       "after_sale",
       "afgerond",
     ];
@@ -448,6 +459,7 @@ export function projectPipelineFor(
     "materiaal_besteld",
     "installatie_ingepland",
     "installatie_voltooid",
+    "vervolginstallatie",
     "after_sale",
     "afgerond",
   ];
@@ -546,6 +558,7 @@ export function remapLegacyProjectStatus(
     case "materiaal_besteld":
     case "installatie_ingepland":
     case "installatie_voltooid":
+    case "vervolginstallatie":
     case "after_sale":
     case "afgerond":
     case "service":
@@ -623,6 +636,9 @@ export function statusNaInstallatieInplannen(opts: {
   ) {
     return current;
   }
+  // Vervolginstallatie inplannen opent weer een installatieafspraak
+  // waarop de monteur een nieuw opleverformulier invult.
+  if (current === "vervolginstallatie") return "installatie_ingepland";
   const bw = resolveBetaalwijze({ betaalwijze: opts.betaalwijze });
   const pipeline = projectPipelineFor(bw);
   const ci = pipeline.indexOf(current);

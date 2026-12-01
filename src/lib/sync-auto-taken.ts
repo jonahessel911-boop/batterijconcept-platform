@@ -460,17 +460,10 @@ export async function syncAutoTakenVoorProject(
       titel: def.titel,
       status: "todo",
       afdeling: def.afdeling,
-      categorie: "project",
       due_at: dueAt,
       auto_key: def.autoKey,
       ...(ownerId ? { verantwoordelijke_id: ownerId } : {}),
     };
-    const { error: insertErr } = await sb
-      .from("project_taken")
-      .insert(insertRow);
-    if (insertErr && /categorie/i.test(insertErr.message || "")) {
-      delete insertRow.categorie;
-      await sb.from("project_taken").insert(insertRow);
-    }
+    await sb.from("project_taken").insert(insertRow);
   }
 }

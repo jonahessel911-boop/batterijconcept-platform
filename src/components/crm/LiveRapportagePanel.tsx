@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatDateTimeNl } from "@/lib/format";
 import {
   LIVE_DAY_OPTIONS,
+  isLiveBereikt,
   isLiveGeenContactStatus,
   type LiveAttributionBucket,
   type LiveDays,
@@ -143,6 +144,8 @@ export function LiveRapportagePanel() {
         </p>
         <p className="mt-2 text-sm text-muted">
           {num(data.ingepland)} van {num(data.leads)} leads ingepland
+          {" · "}
+          {num(data.bereikt)} bereikt
           {data.open > 0 ? (
             <span className="text-[#C45A12]"> · nog {num(data.open)} open</span>
           ) : null}
@@ -166,7 +169,7 @@ export function LiveRapportagePanel() {
           ) : null}
         </p>
 
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-xl border border-line bg-wash/50 px-3 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
               Binnen
@@ -182,6 +185,15 @@ export function LiveRapportagePanel() {
             <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-ink">
               {num(data.ingepland)}
             </p>
+          </div>
+          <div className="rounded-xl border border-line bg-wash/50 px-3 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+              Bereikt
+            </p>
+            <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-ink">
+              {num(data.bereikt)}
+            </p>
+            <p className="mt-0.5 text-[10px] text-muted">gesproken</p>
           </div>
           <div className="rounded-xl border border-line bg-wash/50 px-3 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
@@ -247,6 +259,12 @@ export function LiveRapportagePanel() {
                     {num(d.ingepland)}
                   </span>
                   <span className="text-muted"> ingepland</span>
+                </span>
+                <span>
+                  <span className="font-semibold text-ink">
+                    {num(d.bereikt)}
+                  </span>
+                  <span className="text-muted"> bereikt</span>
                 </span>
                 <span>
                   <span className="font-semibold text-ink">
@@ -364,11 +382,12 @@ function LiveDaysOverlay({
   onClose: () => void;
 }) {
   const [filter, setFilter] = useState<
-    "all" | "ingepland" | "open" | "geen_contact" | "nieuw"
+    "all" | "ingepland" | "bereikt" | "open" | "geen_contact" | "nieuw"
   >("all");
 
   const rows = data.rows.filter((r) => {
     if (filter === "ingepland") return Boolean(r.ingepland_at);
+    if (filter === "bereikt") return isLiveBereikt(r);
     if (filter === "open") return !r.ingepland_at;
     if (filter === "geen_contact") {
       return !r.ingepland_at && isLiveGeenContactStatus(r.status);
@@ -423,6 +442,7 @@ function LiveDaysOverlay({
                     <th className="px-4 py-2 font-semibold">Dag</th>
                     <th className="px-4 py-2 font-semibold">Leads</th>
                     <th className="px-4 py-2 font-semibold">Ingepland</th>
+                    <th className="px-4 py-2 font-semibold">Bereikt</th>
                     <th className="px-4 py-2 font-semibold">Geen contact</th>
                     <th className="px-4 py-2 font-semibold">Nog nieuw</th>
                     <th className="px-4 py-2 font-semibold">L→A</th>
@@ -438,6 +458,9 @@ function LiveDaysOverlay({
                       <td className="px-4 py-2.5 tabular-nums">{num(d.leads)}</td>
                       <td className="px-4 py-2.5 tabular-nums">
                         {num(d.ingepland)}
+                      </td>
+                      <td className="px-4 py-2.5 tabular-nums">
+                        {num(d.bereikt)}
                       </td>
                       <td className="px-4 py-2.5 tabular-nums">
                         {num(d.geenContact)}
@@ -465,6 +488,7 @@ function LiveDaysOverlay({
                   [
                     ["all", `Alle (${num(data.leads)})`],
                     ["ingepland", `Ingepland (${num(data.ingepland)})`],
+                    ["bereikt", `Bereikt (${num(data.bereikt)})`],
                     ["open", `Open (${num(data.open)})`],
                     [
                       "geen_contact",

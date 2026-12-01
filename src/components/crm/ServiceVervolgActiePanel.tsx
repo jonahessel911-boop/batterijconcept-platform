@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { fromZonedTime } from "date-fns-tz";
 import { AMSTERDAM_TZ } from "@/lib/format";
+import { backofficeHref } from "@/lib/bo-view";
 import type { Project } from "@/types/database";
 import {
   VERVOLG_OPLEVERFORMULIER_LABEL,
@@ -80,6 +82,7 @@ export function ServiceVervolgActiePanel({
   const wat = snap?.vervolgActie?.trim() || "Restpunt na oplevering.";
   const tel = (telefoon || "").trim();
   const alIngepland = Boolean(project.service_at);
+  const isVervolginstallatie = project.status === "vervolginstallatie";
 
   const dirty = useMemo(() => {
     const a = JSON.stringify(parseServiceInkoopRegels(project.materiaal_checks));
@@ -193,16 +196,27 @@ export function ServiceVervolgActiePanel({
     <div className="space-y-3 rounded-sm border border-line bg-white px-3.5 py-3">
       <div>
         <p className="text-sm font-semibold text-ink">
-          Serviceverzoek · Vervolg Opleverformulier
+          {isVervolginstallatie
+            ? "Vervolginstallatie"
+            : "Serviceverzoek · Vervolg Opleverformulier"}
         </p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-          Restpunt na oplevering.
-          {alIngepland
-            ? " Service-moment staat al op het planbord (van opleverformulier)."
-            : " Bel de klant of bevestig het voorgestelde moment (geen mail)."}
+          {isVervolginstallatie
+            ? "Koop het materiaal in, bel de klant en plan de vervolginstallatie op het planbord."
+            : alIngepland
+              ? "Restpunt na oplevering. Service-moment staat al op het planbord (van opleverformulier)."
+              : "Restpunt na oplevering. Bel de klant of bevestig het voorgestelde moment (geen mail)."}
         </p>
         <p className="mt-2 whitespace-pre-wrap text-sm text-ink">{wat}</p>
-        {snap?.vervolgAt ? (
+        {isVervolginstallatie && snap?.vervolgUren != null ? (
+          <p className="mt-1 text-xs text-muted">
+            {snap.vervolgUren} uur reserveren
+            {snap.vervolgOperationeel
+              ? " · installatie is operationeel"
+              : " · installatie is niet operationeel"}
+          </p>
+        ) : null}
+        {snap?.vervolgAt && !isVervolginstallatie ? (
           <p className="mt-1 text-xs text-muted">
             Voorgesteld:{" "}
             {isoToDatetimeLocal(snap.vervolgAt).replace("T", " ") ||
@@ -223,7 +237,9 @@ export function ServiceVervolgActiePanel({
 
       <div className="space-y-1.5 border-t border-line pt-3">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-          In te kopen voor dit serviceverzoek
+          {isVervolginstallatie
+            ? "In te kopen materialen"
+            : "In te kopen voor dit serviceverzoek"}
         </p>
         {rows.map((row, i) => (
           <div key={row.id} className="flex gap-2">
@@ -293,25 +309,36 @@ export function ServiceVervolgActiePanel({
         </div>
       </div>
 
-      <div className="space-y-1.5 border-t border-line pt-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-          Service-afspraak inplannen
-        </p>
-        <input
-          type="datetime-local"
-          value={when}
-          onChange={(e) => setWhen(e.target.value)}
-          className="w-full border border-line px-2.5 py-1.5 text-sm outline-none focus:border-green"
-        />
-        <button
-          type="button"
-          disabled={busy !== null}
-          onClick={() => void planService()}
-          className="inline-flex h-9 items-center bg-green px-3 text-xs font-semibold text-white hover:bg-green-dark disabled:opacity-50"
-        >
-          {busy === "plan" ? "Bezig…" : "Afspraak zetten"}
-        </button>
-      </div>
+      {isVervolginstallatie ? (
+        <div className="border-t border-line pt-3">
+          <Link
+            href={backofficeHref("agenda")}
+            className="inline-flex h-9 items-center bg-green px-3 text-xs font-semibold text-white hover:bg-green-dark"
+          >
+            Inplannen op het planbord
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-1.5 border-t border-line pt-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+            Service-afspraak inplannen
+          </p>
+          <input
+            type="datetime-local"
+            value={when}
+            onChange={(e) => setWhen(e.target.value)}
+            className="w-full border border-line px-2.5 py-1.5 text-sm outline-none focus:border-green"
+          />
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void planService()}
+            className="inline-flex h-9 items-center bg-green px-3 text-xs font-semibold text-white hover:bg-green-dark disabled:opacity-50"
+          >
+            {busy === "plan" ? "Bezig…" : "Afspraak zetten"}
+          </button>
+        </div>
+      )}
 
       {error ? (
         <p className="text-xs text-[#C45A12]">{error}</p>

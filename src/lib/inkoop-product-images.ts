@@ -10,8 +10,29 @@ export type InkoopProductImage = {
   imageSrc: string;
 };
 
-/** Standaard accessoires met foto + naam (zoals bij Apex besteld). */
+/** Producten met foto + naam zoals ze bij Apex in de shop staan. */
 export const INKOOP_PRODUCT_IMAGES: InkoopProductImage[] = [
+  {
+    key: "omv-t10",
+    sku: "smile-g3-t10-inv",
+    naam: "AlphaESS Smile G3 10 kW omvormer (3-fase)",
+    imageSrc:
+      "https://cdn.shopify.com/s/files/1/0956/2203/7891/files/AlphaESS_Smile_G3_10_kW_omvormer.png?v=1768225029",
+  },
+  {
+    key: "omv-s5",
+    sku: "smile-g3-s5-inv",
+    naam: "AlphaESS Smile G3 5 kW omvormer (1-fase)",
+    imageSrc:
+      "https://cdn.shopify.com/s/files/1/0956/2203/7891/files/AlphaESSSMILEG3S5omvormer.png?v=1768224148",
+  },
+  {
+    key: "bat-9.3",
+    sku: "smile-g3-bat-9.3s",
+    naam: "AlphaESS BAT 9.3 kWh",
+    imageSrc:
+      "https://cdn.shopify.com/s/files/1/0956/2203/7891/files/AlphaESSBAT9.3S.png?v=1767879694",
+  },
   {
     key: "baseplate",
     sku: "smile-3g-baseplate",
@@ -55,7 +76,7 @@ export function inkoopProductImageFor(
     if (bySku) return bySku;
   }
   const n = (naam || "").toLowerCase();
-  if (!n) return null;
+  if (!n && !skuKey) return null;
   if (/wall\s*bracket|wandbeugel|muurbeugel/.test(n)) {
     return INKOOP_PRODUCT_IMAGES.find((p) => p.key === "wallbracket") || null;
   }
@@ -67,6 +88,17 @@ export function inkoopProductImageFor(
   }
   if (/koppelkabel|kabelset/.test(n)) {
     return INKOOP_PRODUCT_IMAGES.find((p) => p.key === "koppelkabel") || null;
+  }
+  const blob = `${skuKey} ${n}`;
+  const omvormer = /omvormer|inverter/.test(n);
+  if (omvormer && /t10|10\s*kw|ae-g3-t10|3-fase/.test(blob)) {
+    return INKOOP_PRODUCT_IMAGES.find((p) => p.key === "omv-t10") || null;
+  }
+  if (omvormer && /s5|5\s*kw|ae-g3-s5|1-fase/.test(blob)) {
+    return INKOOP_PRODUCT_IMAGES.find((p) => p.key === "omv-s5") || null;
+  }
+  if (/batter/.test(n) && !omvormer && /9[.,]3|alpha|ae-g3|\bbat\b/.test(blob)) {
+    return INKOOP_PRODUCT_IMAGES.find((p) => p.key === "bat-9.3") || null;
   }
   return null;
 }

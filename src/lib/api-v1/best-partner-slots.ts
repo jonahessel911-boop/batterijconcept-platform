@@ -3,7 +3,13 @@
  * Ranking: reistijd vanaf startadres (Cabrondom-fallback) + vroegste moment.
  */
 
-import { addDays, addMinutes, differenceInCalendarDays } from "date-fns";
+import {
+  addDays,
+  addMinutes,
+  differenceInCalendarDays,
+  format,
+  startOfWeek,
+} from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AMSTERDAM_TZ, adresRegel, formatSlotLabelNl } from "@/lib/format";
@@ -28,6 +34,7 @@ import { loadPartnerAfblokkingen } from "@/lib/partner-afblokkingen-db";
 import { resolvePartnerStartAdres } from "@/lib/start-adres";
 import { travelTimeBetween } from "@/lib/travel-time";
 import { isSchouwdagDefinitief } from "@/lib/schouw-week";
+import { isNlFeestdag } from "@/lib/nl-feestdagen";
 
 export type PartnerSlotTokenPayload = {
   v: 1;
@@ -64,6 +71,14 @@ export type BestPartnerSlotOption = {
   start_adres_fallback: boolean;
   vorige: PartnerDagStop | null;
   volgende: PartnerDagStop | null;
+  /** Installatie: team dat deze ochtend kan. Schouw: null. */
+  koppel_id: string | null;
+  koppel_naam: string | null;
+  /** Vrije teams die ochtend, voorkeursteam eerst. */
+  vrije_koppel_namen: string[];
+  /** Open teamdagen vanaf deze dag t/m zaterdag. */
+  week_vrij: number | null;
+  week_totaal: number | null;
 };
 
 function b64urlEncode(json: string): string {
@@ -125,6 +140,28 @@ type LeadAddr = {
   plaats?: string | null;
 };
 
+function restVanWeek(
+  dayKey: string,
+  koppels: { id: string }[],
+  booked: Set<string>
+): { vrij: number; totaal: number } {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  if (!y || !m || !d) return { vrij: 0, totaal: 0 };
+  const day = new Date(y, m - 1, d);
+  const monday = startOfWeek(day, { weekStartsOn: 1 });
+  let vrij = 0;
+  let totaal = 0;
+  for (let i = 0; i < 6; i++) {
+    const key = format(addDays(monday, i), "yyyy-MM-dd");
+    if (key < dayKey || isNlFeestdag(key)) continue;
+    totaal += koppels.length;
+    for (const k of koppels) {
+      if (!booked.has(`${k.id}:${key}`)) vrij += 1;
+    }
+  }
+  return { vrij, totaal };
+}
+
 function leadAddress(lead: LeadAddr | null | undefined): string | null {
   if (!lead) return null;
   const a = adresRegel(lead);
@@ -168,12 +205,13 @@ export async function loadBestPartnerSlots(
   let leadNaam: string | null = null;
   let targetAddress: string | null = null;
   let excludeProjectId: string | null = projectId;
+  let preferredKoppelId: string | null = null;
 
   if (projectId) {
     const { data: proj, error: projErr } = await sb
       .from("projecten")
       .select(
-        "id, lead_id, installatie_partner_id, leads(id, naam, straat, huisnummer, toevoeging, postcode, plaats)"
+        "id, lead_id, installatie_partner_id, installatie_koppel_id, leads(id, naam, straat, huisnummer, toevoeging, postcode, plaats)"
       )
       .eq("id", projectId)
       .maybeSingle();
@@ -193,6 +231,8 @@ export async function loadBestPartnerSlots(
     const lead = Array.isArray(leadRaw) ? leadRaw[0] : leadRaw;
     leadNaam = lead?.naam || null;
     targetAddress = leadAddress(lead);
+    preferredKoppelId =
+      (proj.installatie_koppel_id as string | null) || null;
     if (!partnerLock && proj.installatie_partner_id) {
       // voorkeur: zelfde partner als al gekozen, maar niet locken — ranking mag anderen tonen
     }
@@ -282,7 +322,7 @@ export async function loadBestPartnerSlots(
     sb
       .from("projecten")
       .select(
-        "id, project_nummer, titel, schouw_at, schouw_jaar, schouw_week, installatie_at, installatie_partner_id, leads(naam, straat, huisnummer, toevoeging, postcode, plaats)"
+        "id, project_nummer, titel, schouw_at, schouw_jaar, schouw_week, installatie_at, installatie_partner_id, installatie_koppel_id, leads(naam, straat, huisnummer, toevoeging, postcode, plaats)"
       )
       .in("installatie_partner_id", partnerIds)
       .or(
@@ -296,19 +336,25 @@ export async function loadBestPartnerSlots(
       .eq("actief", true),
     sb
       .from("installatie_partner_koppels")
-      .select("id, partner_id")
+      .select("id, partner_id, naam")
       .in("partner_id", partnerIds)
       .eq("actief", true),
   ]);
+  type KoppelRij = { id: string; partner_id: string; naam: string | null };
   const koppelCountByPartner = new Map<string, number>();
+  const koppelsByPartner = new Map<string, KoppelRij[]>();
   if (!koppelRes.error) {
-    for (const row of koppelRes.data || []) {
+    for (const row of (koppelRes.data || []) as KoppelRij[]) {
       koppelCountByPartner.set(
         row.partner_id,
         (koppelCountByPartner.get(row.partner_id) || 0) + 1
       );
+      const list = koppelsByPartner.get(row.partner_id) || [];
+      list.push(row);
+      koppelsByPartner.set(row.partner_id, list);
     }
   }
+  const bookedKoppelDay = new Set<string>();
 
   const teamByPartner = new Map<string, string[]>();
   for (const t of teamRes.data || []) {
@@ -415,6 +461,12 @@ export async function loadBestPartnerSlots(
     if (row.installatie_at) {
       const start = new Date(row.installatie_at);
       if (!Number.isNaN(start.getTime())) {
+        const koppelId = row.installatie_koppel_id as string | null;
+        if (koppelId) {
+          bookedKoppelDay.add(
+            `${koppelId}:${dayKeyAmsterdam(start)}`
+          );
+        }
         const duur = installatieDuurVoorVenster(vensterForStart(start));
         busyAll.push({
           start_at: start.toISOString(),
@@ -471,7 +523,11 @@ export async function loadBestPartnerSlots(
         ? partner.reistijd_buffer_min
         : DEFAULT_PARTNER_REISTIJD_BUFFER_MIN;
 
-    const partnerBusy = busyAll.filter((b) => b.partner_id === partner.id);
+    const partnerBusy = busyAll.filter(
+      (b) =>
+        b.partner_id === partner.id &&
+        (soort !== "installatie" || b.kind === "installatie")
+    );
     const afblokMap = afblokByPartner.get(partner.id) || new Map();
 
     const free = generateAvailablePartnerSlots({
@@ -511,7 +567,29 @@ export async function loadBestPartnerSlots(
     }
 
     for (const slot of free) {
+      if (soort === "installatie" && slot.venster !== "ochtend") continue;
       const dayKey = dayKeyAmsterdam(slot.start);
+      const alleKoppels = koppelsByPartner.get(partner.id) || [];
+      const vrijeKoppels =
+        soort === "installatie"
+          ? [...alleKoppels]
+              .filter((k) => !bookedKoppelDay.has(`${k.id}:${dayKey}`))
+              .sort((a, b) =>
+                (a.naam || "").localeCompare(b.naam || "", "nl")
+              )
+          : [];
+      if (preferredKoppelId) {
+        const idx = vrijeKoppels.findIndex((k) => k.id === preferredKoppelId);
+        if (idx > 0) {
+          const [hit] = vrijeKoppels.splice(idx, 1);
+          vrijeKoppels.unshift(hit);
+        }
+      }
+      if (soort === "installatie" && vrijeKoppels.length === 0) continue;
+      const week =
+        soort === "installatie"
+          ? restVanWeek(dayKey, alleKoppels, bookedKoppelDay)
+          : null;
       const dayBusy = byDay.get(dayKey) || [];
       const dayStops = dayBusy.map((b) => ({
         start: new Date(b.start_at),
@@ -519,11 +597,12 @@ export async function loadBestPartnerSlots(
         address: b.address || null,
         raw: b,
       }));
-      // Acties-schouw: reistijd alleen t.o.v. een échte schouwdag, niet schouwweek.
-      const travelStops =
+      // Schouw rekent alleen met schouw. Installatie alleen met andere installaties.
+      const travelStops = dayStops.filter((s) =>
         soort === "schouw"
-          ? dayStops.filter((s) => s.raw.kind === "schouw")
-          : dayStops;
+          ? s.raw.kind === "schouw"
+          : s.raw.kind === "installatie"
+      );
 
       let travelBefore = bufferMin;
       let travelAfter = bufferMin;
@@ -608,6 +687,13 @@ export async function loadBestPartnerSlots(
         start_adres_fallback: resolved.isFallback,
         vorige: prevBusy ? toDagStop(prevBusy) : null,
         volgende: nextBusy ? toDagStop(nextBusy) : null,
+        koppel_id: vrijeKoppels[0]?.id || null,
+        koppel_naam: (vrijeKoppels[0]?.naam || "").trim() || null,
+        vrije_koppel_namen: vrijeKoppels
+          .map((k) => (k.naam || "").trim())
+          .filter(Boolean),
+        week_vrij: week?.vrij ?? null,
+        week_totaal: week?.totaal ?? null,
         score,
       });
     }
@@ -644,7 +730,9 @@ export async function loadBestPartnerSlots(
       slots.length === 0
         ? "Geen vrije partner-slots in dit venster"
         : targetAddress
-          ? "Gesorteerd op reistijd en vroegste moment (2 weken)"
+          ? soort === "installatie"
+            ? "Installatie start om 08:00. Gesorteerd op reistijd (2 weken)."
+            : "Gesorteerd op reistijd en vroegste moment (2 weken)"
           : "Geen klantadres — kalender-volgorde zonder reistijd",
   };
 }

@@ -25,6 +25,7 @@ import { loadPartnerAfblokkingen } from "@/lib/partner-afblokkingen-db";
 import { travelTimeBetween } from "@/lib/travel-time";
 import { resolvePartnerStartAdres } from "@/lib/start-adres";
 import { isSchouwdagDefinitief } from "@/lib/schouw-week";
+import { isNlFeestdag } from "@/lib/nl-feestdagen";
 
 export const runtime = "nodejs";
 
@@ -51,6 +52,7 @@ export async function GET(req: NextRequest) {
   const soortRaw = (p.get("soort") || "schouw").toLowerCase();
   const leadId = p.get("lead_id");
   const excludeProjectId = p.get("exclude_project_id");
+  const koppelId = p.get("koppel_id")?.trim() || "";
 
   if (!partnerId) {
     return NextResponse.json(
@@ -121,7 +123,7 @@ export async function GET(req: NextRequest) {
     const { data: projects, error: projErr } = await sb
       .from("projecten")
       .select(
-        "id, project_nummer, titel, schouw_at, schouw_jaar, schouw_week, installatie_at, installatie_partner_id, leads(naam, straat, huisnummer, toevoeging, postcode, plaats)"
+        "id, project_nummer, titel, schouw_at, schouw_jaar, schouw_week, installatie_at, installatie_partner_id, installatie_koppel_id, leads(naam, straat, huisnummer, toevoeging, postcode, plaats)"
       )
       .eq("installatie_partner_id", partnerId)
       .or(
@@ -162,6 +164,7 @@ export async function GET(req: NextRequest) {
       };
 
       if (
+        soort !== "installatie" &&
         isSchouwdagDefinitief({
           schouw_at: row.schouw_at,
           schouw_jaar: row.schouw_jaar as number | null,
@@ -179,7 +182,12 @@ export async function GET(req: NextRequest) {
           });
         }
       }
-      if (row.installatie_at) {
+      if (
+        row.installatie_at &&
+        (soort !== "installatie" ||
+          !koppelId ||
+          row.installatie_koppel_id === koppelId)
+      ) {
         const start = new Date(row.installatie_at);
         if (!Number.isNaN(start.getTime())) {
           const duur = installatieDuurVoorVenster(vensterForStart(start));
@@ -210,6 +218,16 @@ export async function GET(req: NextRequest) {
     ]);
     const activeTgIds = (teamRows || []).map((t) => t.id as string);
     const tgCount = activeTgIds.length;
+    const koppelRes = await sb
+      .from("installatie_partner_koppels")
+      .select("id, naam")
+      .eq("partner_id", partnerId)
+      .eq("actief", true)
+      .order("naam");
+    const koppelRijen = koppelRes.error
+      ? []
+      : ((koppelRes.data || []) as { id: string; naam: string | null }[]);
+    const koppelCount = Math.max(1, koppelRijen.length);
 
     {
       const byDayVenster = new Map<
@@ -280,6 +298,8 @@ export async function GET(req: NextRequest) {
       busy,
       afblokkingen: afblokMap,
       fromDate: slotFrom,
+      installatieCapaciteit:
+        soort === "installatie" && koppelId ? 1 : koppelCount,
     }).filter((s) => {
       const key = dayKeyAmsterdam(s.start);
       return key >= van && key <= tot;
@@ -436,6 +456,65 @@ export async function GET(req: NextRequest) {
 
     const beschikbaar = slotsOut.filter((s) => s.beschikbaar);
 
+    function installatieDagenVoorPartner() {
+      const geboekt = new Map<string, Set<string>>();
+      const los = new Map<string, number>();
+      for (const row of projects || []) {
+        if (excludeProjectId && row.id === excludeProjectId) continue;
+        if (!row.installatie_at) continue;
+        const dag = dayKeyAmsterdam(new Date(row.installatie_at as string));
+        if (dag < van || dag > tot) continue;
+        const kid = (row.installatie_koppel_id as string | null) || "";
+        if (kid) {
+          const set = geboekt.get(dag) || new Set<string>();
+          set.add(kid);
+          geboekt.set(dag, set);
+        } else {
+          los.set(dag, (los.get(dag) || 0) + 1);
+        }
+      }
+      const dagen: {
+        dag: string;
+        gepland: number;
+        totaal: number;
+        koppels: { id: string; naam: string; gepland: boolean }[];
+      }[] = [];
+      const [y0, m0, d0] = van.split("-").map(Number);
+      const start = new Date(Date.UTC(y0, m0 - 1, d0));
+      for (let i = 0; i < 40; i++) {
+        const cursor = new Date(start.getTime() + i * 86400000);
+        const dag = cursor.toISOString().slice(0, 10);
+        if (dag > tot) break;
+        if (cursor.getUTCDay() === 0 || isNlFeestdag(dag)) continue;
+        const ids = geboekt.get(dag) || new Set<string>();
+        const koppels = koppelRijen
+          .map((k) => ({
+            id: k.id,
+            naam: (k.naam || "").trim() || "Team",
+            gepland: ids.has(k.id),
+          }))
+          .sort(
+            (a, b) =>
+              Number(a.gepland) - Number(b.gepland) ||
+              a.naam.localeCompare(b.naam, "nl")
+          );
+        const gepland = Math.min(
+          koppelRijen.length,
+          koppels.filter((k) => k.gepland).length + (los.get(dag) || 0)
+        );
+        dagen.push({
+          dag,
+          gepland,
+          totaal: koppelRijen.length,
+          koppels,
+        });
+      }
+      return dagen;
+    }
+
+    const installatieDagen =
+      soort === "installatie" ? installatieDagenVoorPartner() : [];
+
     return NextResponse.json({
       partner_id: partnerId,
       partner_naam: partner.naam,
@@ -449,6 +528,7 @@ export async function GET(req: NextRequest) {
       max_installaties_per_dag: MAX_INSTALLATIES_PER_DAG,
       slots: slotsOut,
       beschikbaar,
+      installatie_dagen: installatieDagen,
     });
   } catch (e) {
     return NextResponse.json(

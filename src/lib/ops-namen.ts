@@ -24,8 +24,8 @@ export function isSharathBeller(a: { naam?: string | null }): boolean {
   return isSimonBeller(a);
 }
 
-/** Agenda-kolommen die Simon als beller mag zien. */
-export function isSimonAgendaAllowedAdviseur(a: {
+/** Adviseurs die de beller (Simon) niet in de agenda ziet. */
+export function isSimonAgendaVerborgenAdviseur(a: {
   naam?: string | null;
 }): boolean {
   const n = String(a.naam || "")

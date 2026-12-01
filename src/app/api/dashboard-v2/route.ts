@@ -620,7 +620,7 @@ export async function GET(req: NextRequest) {
       finance = emptyDashboardV2Finance();
     }
 
-    // Offertes verstuurd in bereik: verzonden_op (niet updated_at / ondertekend_op)
+    // Offertes verstuurd in bereik. offertes.verzonden_op bestaat niet, dus created_at.
     const vandaagRange = resolveVandaagRange(now, vandaagPeriode);
     const rangeStart = vandaagRange.start.toISOString();
     const rangeEnd = vandaagRange.end.toISOString();
@@ -640,53 +640,21 @@ export async function GET(req: NextRequest) {
       };
     };
     try {
-      // Primair: op verzonden_op in bereik
-      const byOp = await fetchAllRows((from, to) =>
+      // verzonden_op bestaat niet op offertes — tel op created_at.
+      const rows = await fetchAllRows((from, to) =>
         sb
           .from("offertes")
-          .select(
-            "id, lead_id, status, verzonden_op, created_at, leads(adviseur_id)"
-          )
+          .select("id, lead_id, status, created_at, leads(adviseur_id)")
           .in("status", ["verzonden", "ondertekend"])
-          .gte("verzonden_op", rangeStart)
-          .order("verzonden_op", { ascending: false })
-          .range(from, to)
-      );
-      const byCreated = await fetchAllRows((from, to) =>
-        sb
-          .from("offertes")
-          .select(
-            "id, lead_id, status, verzonden_op, created_at, leads(adviseur_id)"
-          )
-          .in("status", ["verzonden", "ondertekend"])
-          .is("verzonden_op", null)
           .gte("created_at", rangeStart)
           .order("created_at", { ascending: false })
           .range(from, to)
       );
-      const byId = new Map<string, ReturnType<typeof mapVerzondenRow>>();
-      for (const o of [...byOp, ...byCreated]) {
-        byId.set(o.id as string, mapVerzondenRow(o as Record<string, unknown>));
-      }
-      offertesVerzonden = [...byId.values()];
+      offertesVerzonden = rows.map((o) =>
+        mapVerzondenRow({ ...o, verzonden_op: null })
+      );
     } catch {
-      // Migratie nog niet gedraaid → alleen created_at in bereik
-      try {
-        const rows = await fetchAllRows((from, to) =>
-          sb
-            .from("offertes")
-            .select("id, lead_id, status, created_at, leads(adviseur_id)")
-            .in("status", ["verzonden", "ondertekend"])
-            .gte("created_at", rangeStart)
-            .order("created_at", { ascending: false })
-            .range(from, to)
-        );
-        offertesVerzonden = rows.map((o) =>
-          mapVerzondenRow({ ...o, verzonden_op: null })
-        );
-      } catch {
-        offertesVerzonden = [];
-      }
+      offertesVerzonden = [];
     }
 
     // Status/bel-events voor “bereikt” (geen interesse) in vandaag-bereik

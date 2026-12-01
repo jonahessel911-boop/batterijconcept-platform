@@ -153,6 +153,14 @@ export function actieKanbanCardsFromActies(
       case "schouw_inplannen":
         pushCard(out, "schouw", actie, actie.titel || "Schouw inplannen");
         break;
+      case "schouw_fase_afwijking":
+        pushCard(
+          out,
+          "schouw",
+          actie,
+          actie.titel || "Schouw wijkt af van offerte"
+        );
+        break;
       case "bestel_materiaal":
         pushCard(out, "inkoop", actie, actie.titel || "Batterij bestellen");
         break;

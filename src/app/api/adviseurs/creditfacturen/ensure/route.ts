@@ -3,8 +3,10 @@ import { cookies } from "next/headers";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { errMessage } from "@/lib/errors";
 import { COOKIE_NAME, verifySessionToken } from "@/lib/auth-session";
+import { previousCreditWeek } from "@/lib/adviseur-creditfactuur";
 import {
   consolidateOpenSalesWeekCreditfacturen,
+  ensureTrancheBConceptenVoorWeek,
   stripAllHoldSalesFromOpenSalesCreditfacturen,
 } from "@/lib/netto-creditfactuur";
 import { ensureAanbetalingCommissieClawbacks } from "@/lib/aanbetaling-commissie-clawback";
@@ -70,12 +72,17 @@ export async function POST() {
 
     await stripAllHoldSalesFromOpenSalesCreditfacturen(sb);
     await consolidateOpenSalesWeekCreditfacturen(sb);
+    const trancheB = await ensureTrancheBConceptenVoorWeek(
+      sb,
+      previousCreditWeek()
+    );
     const belOps = await ensureBelEnOpsUitbetalingConcepten(sb);
     const clawback = await ensureAanbetalingCommissieClawbacks(sb);
 
     return NextResponse.json({
       ok: true,
       geannuleerd,
+      tranche_b: trancheB,
       bel_ops: belOps ?? null,
       clawback,
     });

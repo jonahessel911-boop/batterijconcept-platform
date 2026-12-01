@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   InstallatiePartnerTeamgenoot,
   Lead,
@@ -34,6 +34,10 @@ import {
   medewerkerNaamVanProject,
   teamgenootVanProject,
 } from "@/lib/project-medewerker";
+import {
+  offerteOmvormerUitRegels,
+  vergelijkSchouwMetOfferte,
+} from "@/lib/schouw-offerte-fase";
 
 type PrefillLead = Pick<
   Lead,
@@ -196,6 +200,9 @@ export function SchouwFormulierModal({
   }) => void;
 }) {
   const gekoppeld = teamgenootVanProject(project);
+  const [offerteRegels, setOfferteRegels] = useState<
+    { omschrijving?: string | null }[]
+  >([]);
   const [form, setForm] = useState<SchouwFormulierData>(() =>
     buildPrefill(project, opnemerDefault)
   );
@@ -212,6 +219,59 @@ export function SchouwFormulierModal({
     setError(null);
     setBusy(false);
   }, [open, project.id, opnemerDefault]);
+
+  useEffect(() => {
+    if (!open) return;
+    const embedded = (
+      project.offertes as
+        | { offerte_regels?: { omschrijving?: string | null }[] }
+        | null
+        | undefined
+    )?.offerte_regels;
+    if (Array.isArray(embedded) && embedded.length > 0) {
+      setOfferteRegels(embedded);
+      return;
+    }
+    const offerteId = project.offerte_id || project.offertes?.id || "";
+    if (!offerteId) {
+      setOfferteRegels([]);
+      return;
+    }
+    let cancelled = false;
+    void fetch(
+      `/api/planbord/offerte-regels?ids=${encodeURIComponent(offerteId)}`
+    )
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        setOfferteRegels(
+          ((data as { regels?: { omschrijving?: string | null }[] }).regels ||
+            []) as { omschrijving?: string | null }[]
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setOfferteRegels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, project.id, project.offerte_id, project.offertes]);
+
+  const offerteOmvormer = useMemo(
+    () => offerteOmvormerUitRegels(offerteRegels),
+    [offerteRegels]
+  );
+  const faseAfwijking = useMemo(
+    () =>
+      vergelijkSchouwMetOfferte(
+        {
+          typeAansluiting: form.typeAansluiting,
+          modelOmvormer: form.modelOmvormer,
+        },
+        offerteRegels
+      ),
+    [form.modelOmvormer, form.typeAansluiting, offerteRegels]
+  );
 
   const onSigChange = useCallback((dataUrl: string | null) => {
     setForm((prev) => ({
@@ -468,6 +528,15 @@ export function SchouwFormulierModal({
                   onChange={(v) => patch("typeAansluiting", v)}
                   options={SCHOUW_AANSLUITING_OPTIES}
                 />
+                {faseAfwijking ? (
+                  <p className="mt-1 text-[11px] font-medium leading-snug text-[#C45A12]">
+                    {faseAfwijking.melding}
+                  </p>
+                ) : offerteOmvormer ? (
+                  <p className="mt-1 text-[11px] leading-snug text-muted">
+                    Offerte: {offerteOmvormer.label}
+                  </p>
+                ) : null}
               </Field>
               <Field label="Hoofdzekering">
                 <OptionSelect

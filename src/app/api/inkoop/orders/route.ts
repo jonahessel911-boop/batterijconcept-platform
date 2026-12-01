@@ -36,6 +36,13 @@ import {
   type ProductInkoop,
 } from "@/lib/inkoop";
 import { resolveMateriaalLeverdatum } from "@/lib/materiaal-leverdatum";
+import {
+  SCHOUW_FASE_AFWIJKING_KEY,
+  faseAfwijkingUitChecks,
+  parseSchouwFaseAfwijking,
+  schouwFaseVastgelegd,
+  zelfdeFaseAfwijking,
+} from "@/lib/schouw-offerte-fase";
 import { productSoortVanRegels } from "@/lib/project-product";
 import {
   resolveInkoopLeverancierBetaaldOp,
@@ -422,6 +429,7 @@ export async function GET(_req: NextRequest) {
       regelsByOfferte.set(oid, list);
     }
 
+    const faseSync: { id: string; waarde: string }[] = [];
     const built = visibleCandidates.flatMap((p) => {
       const status = remapLegacyProjectStatus(String(p.status || ""));
       const offerteId = (p.offerte_id as string | null) || null;
@@ -430,6 +438,18 @@ export async function GET(_req: NextRequest) {
         : [];
       if (isWarmtepompInkoopOrder(regels, producten)) return [];
       const checks = (p.materiaal_checks || {}) as MateriaalChecks;
+      const liveAfw = faseAfwijkingUitChecks(checks, regels);
+      const storedAfw = parseSchouwFaseAfwijking(checks);
+      if (
+        schouwFaseVastgelegd(checks) &&
+        !zelfdeFaseAfwijking(liveAfw, storedAfw)
+      ) {
+        faseSync.push({
+          id: p.id as string,
+          waarde: liveAfw ? JSON.stringify(liveAfw) : "",
+        });
+      }
+      const faseAfwijking = schouwFaseVastgelegd(checks) ? liveAfw : storedAfw;
       const items = buildInkoopChecklist(regels, producten, checks);
       const summary = orderInkoopSamenvatting(items, checks);
       const betaling = betalingVoor(p);
@@ -514,6 +534,12 @@ export async function GET(_req: NextRequest) {
           const raw = checks.__inkoop_extra_notities;
           return typeof raw === "string" && raw.trim() ? raw.trim() : null;
         })(),
+        fase_afwijking: faseAfwijking
+          ? {
+              melding: faseAfwijking.melding,
+              regel: faseAfwijking.regel,
+            }
+          : null,
         inkoop_leverancier_status: levStatus,
         inkoop_leverancier_betaald_op: levBetaaldOp,
         klant_betaling: {
@@ -558,6 +584,27 @@ export async function GET(_req: NextRequest) {
     });
 
     const orders = built;
+
+    if (faseSync.length > 0) {
+      await Promise.all(
+        faseSync.map(async (row) => {
+          const { data } = await sb
+            .from("projecten")
+            .select("materiaal_checks")
+            .eq("id", row.id)
+            .maybeSingle();
+          const current = {
+            ...((data?.materiaal_checks || {}) as MateriaalChecks),
+          };
+          if (current[SCHOUW_FASE_AFWIJKING_KEY] === row.waarde) return;
+          current[SCHOUW_FASE_AFWIJKING_KEY] = row.waarde;
+          await sb
+            .from("projecten")
+            .update({ materiaal_checks: current })
+            .eq("id", row.id);
+        })
+      );
+    }
 
     // Eerst open inkoop, binnen die groep: schouw klaar → dag → week → niet
     const rank = (s: InkoopRegelStatus | "deels") => {

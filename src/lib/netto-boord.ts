@@ -390,7 +390,8 @@ function reached(
     st === "after_sale" ||
     st === "review_gevraagd" ||
     st === "afgerond" ||
-    st === "installatie_voltooid"
+    st === "installatie_voltooid" ||
+    st === "vervolginstallatie"
   ) {
     return rank(target) <= rank("installatie_voltooid");
   }

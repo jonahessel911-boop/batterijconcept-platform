@@ -1,14 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { fromZonedTime } from "date-fns-tz";
 import type {
   InstallatiePartnerTeamgenoot,
   Lead,
   Project,
 } from "@/types/database";
 import { SignaturePadField } from "@/components/offerte/SignaturePadField";
-import { AMSTERDAM_TZ } from "@/lib/format";
 import {
   emptyOpleverFormulier,
   formatOpleverAdres,
@@ -44,23 +42,6 @@ function newMateriaalId(): string {
     return crypto.randomUUID();
   }
   return `svc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** Default: morgen 10:00 (Amsterdam), als datetime-local. */
-function defaultVervolgDatetimeLocal(): string {
-  const now = new Date();
-  const d = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-  d.setHours(10, 0, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function datetimeLocalToIso(value: string): string {
-  const t = value.trim();
-  if (!t) return "";
-  const d = fromZonedTime(t, AMSTERDAM_TZ);
-  if (Number.isNaN(d.getTime())) return t;
-  return d.toISOString();
 }
 
 function leadFromProject(project: Project): PrefillLead | null {
@@ -177,24 +158,15 @@ export function OpleverFormulierModal({
       setError("Kies wie de installatie heeft uitgevoerd.");
       return;
     }
-    const gekozenTg = teamgenoten.find((t) => t.id === teamgenootId);
     const payload: OpleverFormulierData = {
       ...form,
-      vervolgAt: form.vervolgNodig
-        ? datetimeLocalToIso(form.vervolgAt)
-        : "",
-      vervolgMonteurId:
-        form.vervolgNodig && gekozenTg?.kan_service === true
-          ? gekozenTg.id
-          : form.vervolgNodig
-            ? form.vervolgMonteurId
-            : "",
-      vervolgMonteurNaam:
-        form.vervolgNodig && gekozenTg?.kan_service === true
-          ? gekozenTg.naam
-          : form.vervolgNodig
-            ? form.vervolgMonteurNaam
-            : "",
+      vervolgAt: "",
+      vervolgUren: form.vervolgNodig ? form.vervolgUren : null,
+      vervolgOperationeel: form.vervolgNodig
+        ? form.vervolgOperationeel
+        : false,
+      vervolgMonteurId: "",
+      vervolgMonteurNaam: "",
       vervolgMaterialen: form.vervolgNodig
         ? (form.vervolgMaterialen || []).filter((m) => m.label.trim())
         : [],
@@ -419,10 +391,9 @@ export function OpleverFormulierModal({
                 Vervolg
               </p>
               <p className="mt-0.5 text-xs text-muted">
-                Iets dat nog gefixt moet worden? Dan komt er een
-                serviceverzoek {VERVOLG_OPLEVERFORMULIER_LABEL}. Kies meteen
-                datum/tijd — die wordt op het planbord gezet (geen mail naar
-                de klant).
+                Iets dat nog moet gebeuren? Dan blijft dit een{" "}
+                {VERVOLG_OPLEVERFORMULIER_LABEL.toLowerCase()} op dit project.
+                Backoffice regelt inkoop en planning. Je kiest zelf geen datum.
               </p>
             </div>
             <div className="space-y-3 px-3 py-3">
@@ -435,9 +406,6 @@ export function OpleverFormulierModal({
                     setForm((p) => ({
                       ...p,
                       vervolgNodig: on,
-                      vervolgAt: on
-                        ? p.vervolgAt || defaultVervolgDatetimeLocal()
-                        : p.vervolgAt,
                       vervolgMaterialen:
                         on && (p.vervolgMaterialen || []).length === 0
                           ? [{ id: newMateriaalId(), label: "", aantal: 1 }]
@@ -447,14 +415,14 @@ export function OpleverFormulierModal({
                   className="mt-0.5 h-5 w-5 shrink-0 accent-[#1A8A3E]"
                 />
                 <span className="text-sm leading-snug text-ink">
-                  Ja, {VERVOLG_OPLEVERFORMULIER_LABEL} (serviceverzoek)
+                  Ja, vervolginstallatie noodzakelijk
                 </span>
               </label>
               {form.vervolgNodig ? (
                 <>
                   <label className="block space-y-1">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-muted">
-                      Wat moet er nog gefixt worden *
+                      Wat moet er nog gebeuren? *
                     </span>
                     <textarea
                       value={form.vervolgActie}
@@ -468,20 +436,30 @@ export function OpleverFormulierModal({
                   </label>
                   <label className="block space-y-1">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-muted">
-                      Wanneer (service) *
+                      Hoeveel uur moet er worden gereserveerd? *
                     </span>
                     <input
-                      type="datetime-local"
-                      value={form.vervolgAt}
-                      onChange={(e) =>
-                        setForm((p) => ({ ...p, vervolgAt: e.target.value }))
-                      }
-                      className="w-full border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-[#0D9488]"
+                      type="number"
+                      min={0.5}
+                      step={0.5}
+                      value={form.vervolgUren ?? ""}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setForm((p) => ({
+                          ...p,
+                          vervolgUren:
+                            e.target.value.trim() === "" || !Number.isFinite(n)
+                              ? null
+                              : n,
+                        }));
+                      }}
+                      placeholder="Bijv. 2"
+                      className="w-28 border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-[#0D9488]"
                     />
                   </label>
                   <div className="space-y-1.5">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-muted">
-                      In te kopen voor dit serviceverzoek
+                      In te kopen materialen
                     </span>
                     {(form.vervolgMaterialen || []).map((row, i) => (
                       <div key={row.id || i} className="flex gap-2">
@@ -555,6 +533,22 @@ export function OpleverFormulierModal({
                       + Regel toevoegen
                     </button>
                   </div>
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={form.vervolgOperationeel}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          vervolgOperationeel: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 h-5 w-5 shrink-0 accent-[#1A8A3E]"
+                    />
+                    <span className="text-sm leading-snug text-ink">
+                      Installatie is momenteel operationeel
+                    </span>
+                  </label>
                 </>
               ) : null}
             </div>

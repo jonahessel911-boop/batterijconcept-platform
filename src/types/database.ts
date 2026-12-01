@@ -59,6 +59,7 @@ export type ProjectStatus =
   | "materiaal_besteld"
   | "installatie_ingepland"
   | "installatie_voltooid"
+  | "vervolginstallatie"
   | "after_sale"
   | "review_gevraagd"
   | "afgerond"
@@ -136,6 +137,7 @@ export type CrmTab =
   | "inkomend"
   | "inbox"
   | "purchasing"
+  | "eye"
   | "finance"
   | "facturen_mailbox"
   | "rapportage"
@@ -809,6 +811,11 @@ export interface Project {
     vervolgMaterialen?: { id?: string; label: string; aantal: number }[];
     vervolgAt?: string;
     vervolgMonteurNaam?: string;
+    vervolgUren?: number | null;
+    vervolgOperationeel?: boolean;
+    ingediendOp?: string;
+    geschiedenis?: unknown[];
+    afspraken?: { at: string; monteurNaam?: string | null }[];
   } | null;
   /** Admin-beoordeling 0–5 sterren voor de monteur op deze klus. */
   monteur_beoordeling_sterren?: number | null;

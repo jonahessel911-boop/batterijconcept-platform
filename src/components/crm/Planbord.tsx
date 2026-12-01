@@ -71,6 +71,7 @@ import { installatieBatterijKortLabel } from "@/lib/offerte-batterij-merk";
 import {
   isServiceVvInstallatie,
   SERVICE_VV_INSTALLATIE,
+  vervolgInstallatieDuurMinuten,
 } from "@/lib/oplever-formulier";
 import { toOperationalStatus } from "@/lib/project-status-config";
 import {
@@ -78,6 +79,7 @@ import {
   formatDuurLabel,
 } from "@/lib/planning-duur";
 import { resolveMateriaalLeverdatum } from "@/lib/materiaal-leverdatum";
+import { OpleverExtraBlok } from "@/components/crm/OpleverExtraBlok";
 import { OpleverFormulierModal } from "@/components/crm/OpleverFormulierModal";
 import { PartnerSlotPicker } from "@/components/crm/PartnerSlotPicker";
 import { SchouwFormulierModal } from "@/components/crm/SchouwFormulierModal";
@@ -409,10 +411,14 @@ function barsForWeek(
           project: p,
           kind: "installatie",
           dayKeys: [key],
-          label: `Installatie · ${formatTimeNl(p.installatie_at)} · ${title}`,
+          label: `${
+            vervolgInstallatieDuurMinuten(p) ? "Vervolginstallatie" : "Installatie"
+          } · ${formatTimeNl(p.installatie_at)} · ${title}`,
           whenLabel: formatDateTimeNl(p.installatie_at),
           at: p.installatie_at,
-          duurMinuten: installatieDuurMinutenVanaf(p.installatie_at),
+          duurMinuten:
+            vervolgInstallatieDuurMinuten(p) ??
+            installatieDuurMinutenVanaf(p.installatie_at),
           partnerId,
         });
       }
@@ -595,10 +601,14 @@ function allTimedBars(
         project: p,
         kind: "installatie",
         dayKeys: [dayKeyAmsterdam(p.installatie_at)],
-        label: `Installatie · ${formatTimeNl(p.installatie_at)} · ${title}`,
+        label: `${
+          vervolgInstallatieDuurMinuten(p) ? "Vervolginstallatie" : "Installatie"
+        } · ${formatTimeNl(p.installatie_at)} · ${title}`,
         whenLabel: formatDateTimeNl(p.installatie_at),
         at: p.installatie_at,
-        duurMinuten: installatieDuurMinutenVanaf(p.installatie_at),
+        duurMinuten:
+          vervolgInstallatieDuurMinuten(p) ??
+          installatieDuurMinutenVanaf(p.installatie_at),
         partnerId,
       });
     }
@@ -819,8 +829,10 @@ function PlanInplannenPanel({
   defaultPartnerId,
   defaultSoort,
   defaultVenster,
+  defaultKoppelId,
   projects,
   partners,
+  koppels,
   onClose,
   onSaved,
 }: {
@@ -829,8 +841,10 @@ function PlanInplannenPanel({
   defaultPartnerId: string | null;
   defaultSoort?: PlanSoort | null;
   defaultVenster?: PartnerVenster | null;
+  defaultKoppelId?: string | null;
   projects: Project[];
   partners: InstallatiePartner[];
+  koppels: InstallatiePartnerKoppel[];
   onClose: () => void;
   onSaved: (project: Project) => void;
 }) {
@@ -838,6 +852,7 @@ function PlanInplannenPanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [soort, setSoort] = useState<PlanSoort>("schouwdag");
   const [partnerId, setPartnerId] = useState("");
+  const [koppelId, setKoppelId] = useState("");
   const [teamgenootId, setTeamgenootId] = useState("");
   const [teamgenoten, setTeamgenoten] = useState<
     InstallatiePartnerTeamgenoot[]
@@ -863,6 +878,7 @@ function PlanInplannenPanel({
     setSelectedId(null);
     setSoort(defaultSoort || "schouwdag");
     setPartnerId(defaultPartnerId || "");
+    setKoppelId(defaultKoppelId || "");
     setTeamgenootId("");
     setDatetimeLocal(
       defaultDatetimeForDay(
@@ -881,7 +897,7 @@ function PlanInplannenPanel({
     setError(null);
     setPickerOpen(true);
     setInstallatieFollowUp(null);
-  }, [open, dayKey, defaultPartnerId, defaultSoort, defaultVenster]);
+  }, [open, dayKey, defaultPartnerId, defaultSoort, defaultVenster, defaultKoppelId]);
 
   const selected = useMemo(
     () => projects.find((p) => p.id === selectedId) || null,
@@ -909,7 +925,48 @@ function PlanInplannenPanel({
     ) {
       setTeamgenootId(selected.installatie_teamgenoot_id);
     }
-  }, [selected, partnerId, teamgenootId]);
+    if (
+      soort === "installatie" &&
+      !koppelId &&
+      selected.installatie_koppel_id &&
+      selected.installatie_partner_id === partnerId &&
+      !koppelBezetOpDag(
+        selected.installatie_koppel_id,
+        slotIso ? dayKeyAmsterdam(slotIso) : dayKey,
+        selected.id
+      )
+    ) {
+      setKoppelId(selected.installatie_koppel_id);
+    }
+  }, [selected, partnerId, teamgenootId, soort, koppelId, slotIso, dayKey, projects]);
+
+  function koppelBezetOpDag(
+    id: string,
+    dag: string | null,
+    exceptProjectId?: string | null
+  ) {
+    if (!id || !dag) return false;
+    return projects.some((p) => {
+      if (p.id === exceptProjectId) return false;
+      if (p.installatie_koppel_id !== id || !p.installatie_at) return false;
+      return dayKeyAmsterdam(p.installatie_at) === dag;
+    });
+  }
+
+  const installatieDag = slotIso
+    ? dayKeyAmsterdam(slotIso)
+    : dayKey;
+
+  useEffect(() => {
+    if (!open || soort !== "installatie" || !koppelId) return;
+    if (koppelBezetOpDag(koppelId, installatieDag, selected?.id)) {
+      setKoppelId("");
+    }
+  }, [open, soort, koppelId, installatieDag, selected?.id, projects]);
+
+  const koppelsVanPartner = koppels.filter(
+    (k) => k.actief !== false && k.partner_id === partnerId
+  );
 
   const teamgenotenVoorSoort = useMemo(() => {
     return teamgenoten.filter((t) => {
@@ -1066,6 +1123,15 @@ function PlanInplannenPanel({
       if (soort === "installatie") {
         const feestdagFout = feestdagPlanningFout(parsed);
         if (feestdagFout) throw new Error(feestdagFout);
+        if (!koppelId) {
+          throw new Error("Kies het team dat de installatie doet");
+        }
+        const dag = dayKeyAmsterdam(parsed);
+        if (koppelBezetOpDag(koppelId, dag, selected.id)) {
+          throw new Error(
+            "Dit team heeft die dag al een installatie. Kies een ander team of een andere dag."
+          );
+        }
       }
       if (soort === "service") {
         if (!notities.trim()) {
@@ -1107,7 +1173,7 @@ function PlanInplannenPanel({
           installatie_at: parsed.toISOString(),
           installatie_partner_id: partnerId,
           installatie_notities: notities.trim() || null,
-          installatie_koppel_id: selected.installatie_koppel_id || undefined,
+          installatie_koppel_id: koppelId || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1237,7 +1303,7 @@ function PlanInplannenPanel({
                 <legend className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
                   Type
                 </legend>
-                <div className="mt-1.5 grid grid-cols-3 gap-2">
+                <div className="mt-1.5 flex flex-wrap gap-1">
                   {(
                     [
                       ["schouwdag", "Schouwdag"],
@@ -1250,23 +1316,16 @@ function PlanInplannenPanel({
                       type="button"
                       onClick={() => setSoort(id)}
                       className={[
-                        "border px-2 py-2 text-xs font-semibold",
+                        "h-8 border px-3 text-xs font-semibold",
                         soort === id
-                          ? id === "installatie"
-                            ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]"
-                            : id === "service"
-                              ? "border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]"
-                              : "border-[#CA8A04] bg-[#FEF9C3] text-[#854D0E]"
-                          : "border-line text-muted hover:bg-wash",
+                          ? "border-[#0D9488] bg-[#E6F7F5] text-[#0F766E]"
+                          : "border-line bg-white text-ink hover:bg-wash",
                       ].join(" ")}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[11px] text-muted">
-                  Schouwweek plan je op het project zelf (nog niet definitief).
-                </p>
               </fieldset>
 
               <label className="block text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
@@ -1275,6 +1334,7 @@ function PlanInplannenPanel({
                   value={partnerId}
                   onChange={(e) => {
                     setPartnerId(e.target.value);
+                    setKoppelId("");
                     setTeamgenootId("");
                     setDatetimeLocal(
                       dayKey
@@ -1325,7 +1385,7 @@ function PlanInplannenPanel({
                     ))}
                   </select>
                 </label>
-              ) : partnerId ? (
+              ) : partnerId && soort !== "installatie" ? (
                 <label className="block text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
                   Medewerker (schouw)
                   <select
@@ -1379,11 +1439,11 @@ function PlanInplannenPanel({
                 </label>
               ) : partnerId ? (
                 <div>
+                  {soort === "installatie" ? null : (
                   <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    {soort === "installatie"
-                      ? "Kies installatie-slot *"
-                      : "Kies schouw-slot *"}
+                    Kies schouw-slot *
                   </p>
+                  )}
                   <div className="mt-1.5">
                     <PartnerSlotPicker
                       partnerId={partnerId}
@@ -1395,6 +1455,7 @@ function PlanInplannenPanel({
                       }
                       projectId={selected?.id || null}
                       excludeProjectId={selected?.id || null}
+                      koppelId={soort === "installatie" ? koppelId : null}
                       dayKey={installatieFollowUp ? null : dayKey}
                       showBest={
                         Boolean(installatieFollowUp) ||
@@ -1405,10 +1466,14 @@ function PlanInplannenPanel({
                       value={slotIso}
                       onPartnerChange={(pid) => {
                         setPartnerId(pid);
+                        setKoppelId("");
                         setTeamgenootId("");
                       }}
-                      onChange={(iso) => {
+                      onChange={(iso, slot) => {
                         setSlotIso(iso);
+                        if (soort === "installatie" && slot?.koppel_id) {
+                          setKoppelId(slot.koppel_id);
+                        }
                         if (!iso) {
                           setDatetimeLocal(
                             !installatieFollowUp && dayKey
@@ -1763,6 +1828,7 @@ const SCHOUW_DONE_STATUSES = new Set([
   "materiaal_besteld",
   "installatie_ingepland",
   "installatie_voltooid",
+  "vervolginstallatie",
   "after_sale",
   "review_gevraagd",
   "afgerond",
@@ -2572,14 +2638,16 @@ function AgendaItemSidebar({
   const schouwVoltooid =
     (Boolean(localDoc?.url) && meterkastOk) ||
     SCHOUW_DONE_STATUSES.has(opStatus);
+  const vervolgBezoekOpen = vervolgInstallatieDuurMinuten(project) != null;
   const opleveringOk =
-    (Boolean(localOplevering?.url) &&
+    !vervolgBezoekOpen &&
+    ((Boolean(localOplevering?.url) &&
       batterijFotoOk &&
       videoInstallatieOk) ||
-    opStatus === "installatie_voltooid" ||
-    opStatus === "after_sale" ||
-    opStatus === "review_gevraagd" ||
-    opStatus === "service";
+      opStatus === "installatie_voltooid" ||
+      opStatus === "after_sale" ||
+      opStatus === "review_gevraagd" ||
+      opStatus === "service");
   const serviceAfgerond =
     serviceDoneLocal ||
     (Boolean(project.service_at) &&
@@ -2766,7 +2834,7 @@ function AgendaItemSidebar({
     file: File,
     kind: "schouw" | "oplevering" | "meterkast" | "batterij" | "video"
   ) {
-    const needsNote = kind === "schouw" || kind === "oplevering";
+    const needsNote = kind === "schouw";
     if (needsNote && !noteDraft.trim()) {
       setUploadError("Notitie is verplicht bij afronden.");
       setNoteMsg("Notitie is verplicht bij afronden.");
@@ -3421,6 +3489,14 @@ function AgendaItemSidebar({
 
             {showSchouwForm && (allowSchouwUpload || localDoc !== undefined) ? (
               <>
+                {project.installatie_notities?.trim() ? (
+                  <DetailRow label="Installatienotitie">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">
+                      {project.installatie_notities.trim()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted">Van de adviseur</p>
+                  </DetailRow>
+                ) : null}
                 <DetailRow label="Foto meterkast *">
                   <RequiredDocUploadBlock
                     label="Verplicht · maak een foto van de meterkast"
@@ -3592,19 +3668,18 @@ function AgendaItemSidebar({
                         ? () => setOpleverFormOpen(true)
                         : null
                     }
-                    noteDraft={noteDraft}
-                    onNoteChange={setNoteDraft}
-                    noteBusy={noteBusy}
-                    noteMsg={noteMsg}
-                    onSaveNote={
-                      allowOpleveringUpload && notesEndpoint
-                        ? () =>
-                            void saveSidebarNotitie().catch(() => undefined)
-                        : null
-                    }
-                    notePlaceholder="Bijv. kabels door klant, bijzonderheden oplevering…"
-                    noteTitle="Notitie bij installatie"
-                    fallbackNotities={notities || null}
+                    noteDraft=""
+                    onNoteChange={() => undefined}
+                    noteBusy={false}
+                    noteMsg={null}
+                    onSaveNote={null}
+                    notePlaceholder=""
+                    noteTitle=""
+                    fallbackNotities={null}
+                  />
+                  <OpleverExtraBlok
+                    opleverFormulier={project.oplever_formulier}
+                    materiaalChecks={project.materiaal_checks}
                   />
                 </DetailRow>
               </>
@@ -4275,11 +4350,6 @@ function AfblokVensterChip({
         <span>{label}</span>
         <span className="uppercase tracking-wide">{status}</span>
       </span>
-      {!compact ? (
-        <span className="text-[10px] font-medium opacity-90">
-          {venster === "ochtend" ? "Installatie 1" : "Installatie 2"}
-        </span>
-      ) : null}
     </>
   );
 
@@ -4413,7 +4483,8 @@ function WeekKoppelMatrix({
   onPlanInstallatie?: (
     dayKey: string,
     partnerId: string | null,
-    venster: PartnerVenster
+    venster: PartnerVenster,
+    koppelId?: string | null
   ) => void;
 }) {
   const kolommen = days.filter(
@@ -4445,6 +4516,7 @@ function WeekKoppelMatrix({
     jobs: PlanbordBar[],
     dayKey: string,
     partnerId: string | null,
+    koppelId?: string | null,
     dim?: boolean
   ) {
     if (
@@ -4456,20 +4528,21 @@ function WeekKoppelMatrix({
     ) {
       return null;
     }
+    if (jobs.some((b) => b.kind === "installatie")) return null;
     const ochtendBezet = jobs.some((b) => barInVenster(b, "ochtend"));
     const middagBezet = jobs.some((b) => barInVenster(b, "middag"));
     const slots: { label: string; venster: PartnerVenster }[] = [];
     if (!ochtendBezet) {
-      slots.push({ label: "+ 1e", venster: "ochtend" });
+      slots.push({ label: "+ ochtend", venster: "ochtend" });
     }
     if (!middagBezet) {
-      slots.push({ label: "+ 2e", venster: "middag" });
+      slots.push({ label: "+ middag", venster: "middag" });
     }
     return slots.map((s) => (
       <button
         key={s.venster}
         type="button"
-        onClick={() => onPlanInstallatie(dayKey, partnerId, s.venster)}
+        onClick={() => onPlanInstallatie(dayKey, partnerId, s.venster, koppelId)}
         className="block w-full rounded-md px-1 py-0.5 text-left text-[11px] font-medium text-muted/70 hover:bg-wash hover:text-ink"
       >
         {s.label}
@@ -4674,7 +4747,8 @@ function WeekKoppelMatrix({
                       {legeInstallatieSlots(
                         jobs,
                         d.key,
-                        k.partner_id || null
+                        k.partner_id || null,
+                        k.id
                       )}
                     </>
                   );
@@ -4814,7 +4888,8 @@ function MaandKoppelOverzicht({
   onPlanInstallatie?: (
     dayKey: string,
     partnerId: string | null,
-    venster: PartnerVenster
+    venster: PartnerVenster,
+    koppelId?: string | null
   ) => void;
 }) {
   const weken = maandWeekBlokken(monthDays);
@@ -4976,6 +5051,7 @@ export function Planbord({
   const [planPartnerId, setPlanPartnerId] = useState<string | null>(null);
   const [planSoort, setPlanSoort] = useState<PlanSoort | null>(null);
   const [planVenster, setPlanVenster] = useState<PartnerVenster | null>(null);
+  const [planKoppelId, setPlanKoppelId] = useState<string | null>(null);
   /** Filter: partner + soort op het planbord */
   const [filterPartnerId, setFilterPartnerId] = useState<string>("");
   const [filterSoort, setFilterSoort] = useState<
@@ -5746,6 +5822,15 @@ export function Planbord({
     for (const bar of timedAll) {
       const key = bar.dayKeys[0];
       if (!key?.startsWith(monthPrefix)) continue;
+      if (
+        filterSoort === "schouw" &&
+        bar.kind !== "schouw" &&
+        bar.kind !== "schouwweek"
+      ) {
+        continue;
+      }
+      if (filterSoort === "installatie" && bar.kind !== "installatie") continue;
+      if (filterSoort === "service" && bar.kind !== "service") continue;
       if (bar.kind === "schouw" || bar.kind === "schouwweek") schouw += 1;
       else if (bar.kind === "installatie") installatie += 1;
       else if (bar.kind === "service") service += 1;
@@ -5758,7 +5843,7 @@ export function Planbord({
       levering,
       total: schouw + installatie + service + levering,
     };
-  }, [timedAll, monthPrefix]);
+  }, [timedAll, monthPrefix, filterSoort]);
 
   const listGroups = useMemo(() => {
     const groups: { dayKey: string; label: string; bars: PlanbordBar[] }[] = [];
@@ -5766,6 +5851,11 @@ export function Planbord({
     for (const bar of timedAll) {
       const key = bar.dayKeys[0];
       if (!key || !bar.at || !key.startsWith(monthPrefix)) continue;
+      if (filterSoort === "schouw" && bar.kind !== "schouw" && bar.kind !== "schouwweek") {
+        continue;
+      }
+      if (filterSoort === "installatie" && bar.kind !== "installatie") continue;
+      if (filterSoort === "service" && bar.kind !== "service") continue;
       if (!current || current.dayKey !== key) {
         current = {
           dayKey: key,
@@ -5779,19 +5869,24 @@ export function Planbord({
       current.bars.push(bar);
     }
     return groups;
-  }, [timedAll, monthPrefix]);
+  }, [timedAll, monthPrefix, filterSoort]);
 
   const openPlan = useCallback(
     (
       key: string,
       partnerId?: string | null,
-      opts?: { soort?: PlanSoort; venster?: PartnerVenster }
+      opts?: {
+        soort?: PlanSoort;
+        venster?: PartnerVenster;
+        koppelId?: string | null;
+      }
     ) => {
       if (readOnly) return;
       setPlanDayKey(key);
       setPlanPartnerId(partnerId || filterPartnerId || null);
       setPlanSoort(opts?.soort || null);
       setPlanVenster(opts?.venster || null);
+      setPlanKoppelId(opts?.koppelId || null);
       setPlanOpen(true);
       setOkMsg(null);
     },
@@ -5842,10 +5937,24 @@ export function Planbord({
     }
   }
 
-  const displayDayBars = useMemo(
-    () => (dayBarsResolved.length ? dayBarsResolved : dayBars),
-    [dayBarsResolved, dayBars]
-  );
+  const displayDayBars = useMemo(() => {
+    if (view === "dag") return dayBarsResolved;
+    return dayBarsResolved.length ? dayBarsResolved : dayBars;
+  }, [view, dayBarsResolved, dayBars]);
+
+  const teamsVoorDag = useMemo(() => {
+    const active = agendaKoppels.filter((k) => k.actief !== false);
+    if (agendaTeamFilter.kind === "koppel") {
+      return active.filter((k) => k.id === agendaTeamFilter.id);
+    }
+    if (agendaTeamFilter.kind === "person") {
+      return active.filter((k) => koppelBevatMonteur(k, agendaTeamFilter.id));
+    }
+    if (filterPartnerId) {
+      return active.filter((k) => k.partner_id === filterPartnerId);
+    }
+    return active;
+  }, [agendaKoppels, agendaTeamFilter, filterPartnerId]);
 
   const horizonKeys = useMemo(() => {
     const keys: string[] = [];
@@ -5876,10 +5985,21 @@ export function Planbord({
       const installatieToday = todayBars.filter(
         (b) => b.kind === "installatie"
       ).length;
-      const freeVenstersToday = Math.max(
-        0,
-        MAX_INSTALLATIES_PER_DAG - installatieToday
+      const koppelsP = agendaKoppels.filter(
+        (k) => k.actief !== false && k.partner_id === p.id
       );
+      const bezetVandaag = new Set(
+        todayBars
+          .filter((b) => b.kind === "installatie" && b.project.installatie_koppel_id)
+          .map((b) => b.project.installatie_koppel_id as string)
+      );
+      const teamCap = Math.max(
+        MAX_INSTALLATIES_PER_DAG,
+        koppelsP.length || MAX_INSTALLATIES_PER_DAG
+      );
+      const freeVenstersToday = koppelsP.length
+        ? koppelsP.filter((k) => !bezetVandaag.has(k.id)).length
+        : Math.max(0, MAX_INSTALLATIES_PER_DAG - installatieToday);
       const schouw2w = weekBarsP.filter(
         (b) => b.kind === "schouw" || b.kind === "schouwweek"
       ).length;
@@ -5890,7 +6010,7 @@ export function Planbord({
       const workDaysApprox = 12;
       const freeVensters2w = Math.max(
         0,
-        workDaysApprox * MAX_INSTALLATIES_PER_DAG - installatie2w
+        workDaysApprox * teamCap - installatie2w
       );
       return {
         id: p.id,
@@ -5898,13 +6018,14 @@ export function Planbord({
         start,
         schouwToday,
         installatieToday,
+        teamCap,
         freeVenstersToday,
         schouw2w,
         installatie2w,
         freeVensters2w,
       };
     });
-  }, [partners, localProjects, todayKey, horizonKeys]);
+  }, [partners, localProjects, todayKey, horizonKeys, agendaKoppels]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -5983,7 +6104,7 @@ export function Planbord({
                     {p.start}
                   </span>
                   <span className="mt-1.5 block text-[11px] font-medium text-ink">
-                    Vandaag: {p.freeVenstersToday}/{MAX_INSTALLATIES_PER_DAG}{" "}
+                    Vandaag: {p.freeVenstersToday}/{p.teamCap}{" "}
                     vrij
                     {p.schouwToday > 0
                       ? ` · ${p.schouwToday} schouw`
@@ -6145,20 +6266,34 @@ export function Planbord({
                         (x) => x.id === agendaTeamFilter.id
                       );
                       if (!k) return "Koppel";
-                      const m1 =
-                        k.monteur_1?.naam ||
-                        afblokTeamgenoten.find((t) => t.id === k.monteur_1_id)
-                          ?.naam;
-                      const m2 =
-                        k.monteur_2?.naam ||
-                        afblokTeamgenoten.find((t) => t.id === k.monteur_2_id)
-                          ?.naam;
-                      const duo = [m1, m2].filter(Boolean).join(" + ");
-                      return duo ? `${k.naam} · ${duo}` : k.naam;
+                      return koppelRijLabel(k);
                     })()}
             </p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Tabs
+              value={filterSoort || "alles"}
+              onValueChange={(v) =>
+                setFilterSoort(
+                  v === "installatie" || v === "schouw" ? v : ""
+                )
+              }
+            >
+              <TabsList variant="default" className="h-9">
+                <TabsTrigger value="alles" className="px-3 text-xs font-semibold">
+                  Alles
+                </TabsTrigger>
+                <TabsTrigger
+                  value="installatie"
+                  className="px-3 text-xs font-semibold"
+                >
+                  Installatie
+                </TabsTrigger>
+                <TabsTrigger value="schouw" className="px-3 text-xs font-semibold">
+                  Schouw
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
             <Tabs
               value={
                 agendaTeamFilter.kind === "all"
@@ -6247,22 +6382,11 @@ export function Planbord({
                 value={agendaTeamFilter.id}
                 onChange={(e) => setAgendaKoppelFilter(e.target.value)}
               >
-                {agendaKoppels.map((k) => {
-                  const m1 =
-                    k.monteur_1?.naam ||
-                    afblokTeamgenoten.find((t) => t.id === k.monteur_1_id)
-                      ?.naam;
-                  const m2 =
-                    k.monteur_2?.naam ||
-                    afblokTeamgenoten.find((t) => t.id === k.monteur_2_id)
-                      ?.naam;
-                  const duo = [m1, m2].filter(Boolean).join(" + ");
-                  return (
-                    <NativeSelectOption key={k.id} value={k.id}>
-                      {duo ? `${k.naam} — ${duo}` : k.naam}
-                    </NativeSelectOption>
-                  );
-                })}
+                {agendaKoppels.map((k) => (
+                  <NativeSelectOption key={k.id} value={k.id}>
+                    {koppelRijLabel(k)}
+                  </NativeSelectOption>
+                ))}
               </NativeSelect>
             ) : null}
           </div>
@@ -6273,8 +6397,8 @@ export function Planbord({
         <div className="space-y-2 border border-[#B91C1C]/25 bg-[#FEF2F2] px-4 py-3">
           <p className="text-xs font-medium text-[#B91C1C]">
             Afblok-modus — per dag 2 blokken (ochtend 08–12 / middag 13–17).
-            Klik om dicht ↔ open. Max. 1 installatie per dag (ochtend of
-            middag).
+            Klik om dicht ↔ open. Max. 1 installatie per team per dag
+            (ochtend of middag).
             {!afblokPerMonteur
               ? " Let op: geldt nu voor heel het team (migratie per monteur nog open)."
               : ""}
@@ -6354,15 +6478,20 @@ export function Planbord({
                 : `${displayDayBars.length} afspraak${displayDayBars.length === 1 ? "" : "en"}`}
               {!readOnly && filterPartnerId
                 ? (() => {
-                    const inst = displayDayBars.filter(
-                      (b) => b.kind === "installatie"
-                    ).length;
-                    const over = Math.max(
-                      0,
-                      MAX_INSTALLATIES_PER_DAG - inst
+                    const bezet = new Set(
+                      displayDayBars
+                        .filter(
+                          (b) =>
+                            b.kind === "installatie" &&
+                            b.project.installatie_koppel_id
+                        )
+                        .map((b) => b.project.installatie_koppel_id as string)
                     );
+                    const over = teamsVoorDag.filter(
+                      (k) => !bezet.has(k.id)
+                    ).length;
                     return over > 0
-                      ? ` · nog ${over} installatie mogelijk`
+                      ? ` · nog ${over} team${over === 1 ? "" : "s"} vrij`
                       : " · vol";
                   })()
                 : null}
@@ -6397,17 +6526,26 @@ export function Planbord({
               const items = displayDayBars.filter((b) =>
                 barInVenster(b, venster)
               );
-              const instDag = displayDayBars.filter(
-                (b) => b.kind === "installatie"
-              ).length;
+              const bezetteTeams = new Set(
+                dayBars
+                  .filter(
+                    (b) =>
+                      b.kind === "installatie" &&
+                      b.project.installatie_koppel_id
+                  )
+                  .map((b) => b.project.installatie_koppel_id as string)
+              );
+              const vrijeTeams = teamsVoorDag.filter(
+                (k) => !bezetteTeams.has(k.id)
+              );
               const blocked = Boolean(
                 feestdagOp(dayKey) ||
                   (afblokPartnerId && isVensterBlocked(dayKey, venster))
               );
-              const vol =
-                blocked ||
-                (Boolean(filterPartnerId || readOnly) &&
-                  instDag >= MAX_INSTALLATIES_PER_DAG);
+              const dagVolTeams =
+                teamsVoorDag.length > 0 &&
+                teamsVoorDag.every((k) => bezetteTeams.has(k.id));
+              const vol = blocked || dagVolTeams;
               const hoursLabel =
                 venster === "ochtend" ? "08:00–12:00" : "13:00–17:00";
               return (
@@ -6449,23 +6587,46 @@ export function Planbord({
                           ? feestdagOp(dayKey)
                             ? feestdagOp(dayKey)!.naam
                             : "Dicht"
-                          : instDag >= MAX_INSTALLATIES_PER_DAG
-                            ? "1/1 bezet"
-                            : "vrij"}
+                          : dagVolTeams
+                            ? "Bezet"
+                            : vrijeTeams.length > 0
+                              ? `${vrijeTeams.length} vrij`
+                              : "vrij"}
                       </span>
-                      {!readOnly && !feestdagOp(dayKey) ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openPlan(dayKey, null, {
-                              soort: "installatie",
-                              venster,
-                            })
-                          }
-                          className="border border-line px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-wash"
-                        >
-                          Inplannen
-                        </button>
+                      {!readOnly && !feestdagOp(dayKey) && !blocked ? (
+                        vrijeTeams.length > 0 ? (
+                          <span className="flex flex-wrap justify-end gap-1">
+                            {vrijeTeams.map((k) => (
+                                <button
+                                  key={k.id}
+                                  type="button"
+                                  onClick={() =>
+                                    openPlan(dayKey, k.partner_id, {
+                                      soort: "installatie",
+                                      venster,
+                                      koppelId: k.id,
+                                    })
+                                  }
+                                  className="border border-line px-2 py-1 text-[11px] font-semibold text-ink hover:bg-wash"
+                                >
+                                  {koppelRijLabel(k)}
+                                </button>
+                              ))}
+                          </span>
+                        ) : teamsVoorDag.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPlan(dayKey, null, {
+                                soort: "installatie",
+                                venster,
+                              })
+                            }
+                            className="border border-line px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-wash"
+                          >
+                            Inplannen
+                          </button>
+                        ) : null
                       ) : null}
                     </div>
                   </div>
@@ -6552,10 +6713,11 @@ export function Planbord({
           onPlanInstallatie={
             readOnly
               ? undefined
-              : (dayKey, partnerId, venster) =>
+              : (dayKey, partnerId, venster, koppelId) =>
                   openPlan(dayKey, partnerId, {
                     soort: "installatie",
                     venster,
+                    koppelId,
                   })
           }
         />
@@ -6586,10 +6748,11 @@ export function Planbord({
           onPlanInstallatie={
             readOnly
               ? undefined
-              : (dayKey, partnerId, venster) =>
+              : (dayKey, partnerId, venster, koppelId) =>
                   openPlan(dayKey, partnerId, {
                     soort: "installatie",
                     venster,
+                    koppelId,
                   })
           }
         />
@@ -6731,8 +6894,10 @@ export function Planbord({
           defaultPartnerId={planPartnerId}
           defaultSoort={planSoort}
           defaultVenster={planVenster}
+          defaultKoppelId={planKoppelId}
           projects={planProjects}
           partners={partners}
+          koppels={agendaKoppels}
           onClose={() => setPlanOpen(false)}
           onSaved={handleSaved}
         />
