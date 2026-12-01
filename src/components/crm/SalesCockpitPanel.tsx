@@ -2327,8 +2327,9 @@ function belSoortLabel(soort: string): string {
   return s || "Huisbezoek";
 }
 
-function schouwMomentFromActivity(ev: {
+function planningMomentFromActivity(ev: {
   id: string;
+  kind: string;
   titel: string;
   detail: string | null;
   leadNaam: string | null;
@@ -2337,6 +2338,21 @@ function schouwMomentFromActivity(ev: {
   const titel = (ev.titel || "").trim();
   const lower = titel.toLowerCase();
   if (lower.includes("gewijzigd") || lower.includes("verzet")) return null;
+
+  if (ev.kind === "installatie") {
+    if (!lower.includes("installatie")) return null;
+    return {
+      id: `installatie-${ev.id}`,
+      bellerNaam: ev.actorNaam || ev.leadNaam || "Installatie",
+      leadLabel: ev.actorNaam
+        ? ev.leadNaam || ev.detail || ""
+        : ev.detail || "",
+      soortLabel: "Installatie",
+      eyebrow: "Installatie gepland",
+    };
+  }
+
+  if (ev.kind !== "schouw") return null;
   const isWeek = lower.includes("schouwweek");
   const isDay =
     lower.includes("schouwdatum") ||
@@ -2845,8 +2861,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
   const belIngeplandGenRef = useRef(0);
   const belIngeplandSeenRef = useRef<Set<string>>(new Set());
   const belIngeplandBootstrappedRef = useRef(false);
-  const schouwMomentSeenRef = useRef<Set<string>>(new Set());
-  const schouwMomentBootstrappedRef = useRef(false);
+  const planningMomentSeenRef = useRef<Set<string>>(new Set());
+  const planningMomentBootstrappedRef = useRef(false);
   const afboekMomentQueueRef = useRef<AfboekMomentEvent[]>([]);
   const celebratingAfboekMomentRef = useRef(false);
   const afboekMomentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -3497,28 +3513,31 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     [enqueueBelIngeplandMoment, overviewMode]
   );
 
-  /** Live wall: zelfde bel-melding bij schouwweek / schouwdag inplannen. */
-  const ingestWallSchouwPlanned = useCallback(
+  /** Live wall: zelfde bel-melding bij schouw / installatie inplannen. */
+  const ingestWallPlanningMoments = useCallback(
     (wall: WallboardOverview | null | undefined) => {
       if (overviewMode !== "live" || !wall) return;
       const list = wall.activity || [];
-      if (!schouwMomentBootstrappedRef.current) {
+      const isPlanningKind = (kind: string) =>
+        kind === "schouw" || kind === "installatie";
+      if (!planningMomentBootstrappedRef.current) {
         for (const ev of list) {
-          if (ev.kind !== "schouw") continue;
-          schouwMomentSeenRef.current.add(ev.id);
+          if (!isPlanningKind(ev.kind)) continue;
+          planningMomentSeenRef.current.add(ev.id);
         }
-        schouwMomentBootstrappedRef.current = true;
+        planningMomentBootstrappedRef.current = true;
         return;
       }
       const fresh = list
         .filter(
           (ev) =>
-            ev.kind === "schouw" && !schouwMomentSeenRef.current.has(ev.id)
+            isPlanningKind(ev.kind) &&
+            !planningMomentSeenRef.current.has(ev.id)
         )
         .sort((a, b) => a.at.localeCompare(b.at));
       for (const ev of fresh) {
-        schouwMomentSeenRef.current.add(ev.id);
-        const moment = schouwMomentFromActivity(ev);
+        planningMomentSeenRef.current.add(ev.id);
+        const moment = planningMomentFromActivity(ev);
         if (moment) enqueueBelIngeplandMoment(moment);
       }
     },
@@ -3552,7 +3571,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
         if (overviewMode === "live") {
           ingestWallOfferActivity(next.wallboard);
           ingestWallBelIngepland(next.wallboard);
-          ingestWallSchouwPlanned(next.wallboard);
+          ingestWallPlanningMoments(next.wallboard);
           ingestWallAfboekActivity(next.wallboard);
         }
         setError(null);
@@ -3578,7 +3597,7 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
       ingestWallAfboekActivity,
       ingestWallBelIngepland,
       ingestWallOfferActivity,
-      ingestWallSchouwPlanned,
+      ingestWallPlanningMoments,
       overviewMode,
     ]
   );
@@ -3598,8 +3617,8 @@ export function SalesCockpitPanel({ onOpenMenu }: { onOpenMenu?: () => void }) {
     belIngeplandGenRef.current += 1;
     if (belIngeplandTimerRef.current) clearTimeout(belIngeplandTimerRef.current);
     setBelIngeplandMoment(null);
-    schouwMomentBootstrappedRef.current = false;
-    schouwMomentSeenRef.current = new Set();
+    planningMomentBootstrappedRef.current = false;
+    planningMomentSeenRef.current = new Set();
     afboekMomentBootstrappedRef.current = false;
     afboekMomentSeenRef.current = new Set();
     afboekMomentQueueRef.current = [];
