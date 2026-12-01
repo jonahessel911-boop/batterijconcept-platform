@@ -1459,8 +1459,8 @@ export function BelPanel({
               Onderbezetting
             </p>
             <p className="mt-1 text-sm text-muted">
-              Adviseurs/regio’s met de laagste vul% eerst. Zijn de
-              vulpercentages weer ongeveer gelijk → normale belvolgorde.
+              Eerst deze week: laagste vul% bovenaan. Is deze week in balans →
+              volgende week. Beide ok → normale belvolgorde.
             </p>
             <p className="mt-3 text-xs font-semibold text-[#5B4B8A]">
               Zelfde pool · slimme prioriteit

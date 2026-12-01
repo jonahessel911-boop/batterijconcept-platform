@@ -1,11 +1,11 @@
 /**
- * Onderbezettingsbak: prioriteer leads in voorkeursgebied van adviseurs
- * met vul% duidelijk onder het landelijk gemiddelde.
+ * Onderbezettingsbak: prioriteer leads op vul% per ISO-week.
+ * Eerst deze week; als die in balans is → volgende week; anders normale belvolgorde.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getISOWeekYear } from "date-fns";
-import { toZonedTime } from "date-fns-tz";
+import { addDays, getISOWeekYear } from "date-fns";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { isPlanbaarAdviseur } from "@/lib/admin-adviseur";
 import { afspraakBlokkeertAgenda } from "@/lib/afspraak-soort";
 import {
@@ -30,45 +30,67 @@ import { sortBelQueue } from "@/lib/bel-queue";
 import { AMSTERDAM_TZ } from "@/lib/format";
 import type { NlProvincie } from "@/lib/postcode-provincie";
 import {
+  schouwWeekFromDate,
+  schouwWeekToMondayIso,
+  schouwWeekValue,
+} from "@/lib/schouw-week";
+import {
   AFSPRAAK_DUUR_MINUTEN,
   generateDayBlocks,
   type BusySlot,
 } from "@/lib/slots";
 import type { Lead } from "@/types/database";
 
-/** Horizon voor vul% (kalenderdagen vooruit). */
-export const ONDERBEZETTING_HORIZON_DAYS = 14;
-
-/** Vul% ≥ dit aantal pp onder gemiddelde → onderbezet. */
+/** Max verschil (pp) waarbij een week “in balans” is. */
 export const ONDERBEZETTING_GAP_PP = 15;
 
 /** Min. beschikbare blokken voordat vul% meetelt. */
 export const ONDERBEZETTING_MIN_BLOKKEN = 4;
 
-export type AdviseurVulling = AdviseurVoorkeurInput & {
-  id: string;
-  naam: string;
+/** @deprecated Horizon is per ISO-week; constant blijft voor imports. */
+export const ONDERBEZETTING_HORIZON_DAYS = 14;
+
+export type WeekVulling = {
+  weekKey: string;
   beschikbaar: number;
   geboekt: number;
   vrij: number;
   vulPct: number | null;
+};
+
+export type AdviseurVulling = AdviseurVoorkeurInput & {
+  id: string;
+  naam: string;
+  /** @deprecated gebruik actieve horizon (dezeWeek / volgendeWeek). */
+  beschikbaar: number;
+  geboekt: number;
+  vrij: number;
+  /** Vul% van de actieve prio-horizon (deze of volgende week). */
+  vulPct: number | null;
   onderbezet: boolean;
   voorkeurProvincies: NlProvincie[];
+  dezeWeek: WeekVulling;
+  volgendeWeek: WeekVulling;
 };
+
+export type OnderbezettingPrioHorizon =
+  | "deze_week"
+  | "volgende_week"
+  | "balans";
 
 export type OnderbezettingSnapshot = {
   at: number;
   avgVulPct: number | null;
   adviseurs: AdviseurVulling[];
-  /** Adviseurs ≥ GAP pp onder gemiddelde (signaal / UI). */
   onderbezet: AdviseurVulling[];
-  /**
-   * Alle adviseurs met meetbare vul%, gesorteerd laagste vul% eerst.
-   * Gebruikt voor bel-prioriteit zolang vulling niet in balans is.
-   */
+  /** Adviseurs gesorteerd op actieve-horizon vul% (laagste eerst). */
   opVulPct: AdviseurVulling[];
-  /** true als max−min vul% ≤ GAP → geen regio-boost. */
+  /** true als zowel deze als volgende week in balans zijn. */
   inBalans: boolean;
+  /** Welke week de prio stuurt. */
+  prioHorizon: OnderbezettingPrioHorizon;
+  dezeWeekKey: string;
+  volgendeWeekKey: string;
   hotProvincies: Set<NlProvincie>;
 };
 
@@ -122,7 +144,48 @@ async function loadUnavailableByAdviseur(
   return map;
 }
 
-function countVullingForAdviseur(opts: {
+function amsDayStart(ymd: string): Date {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return fromZonedTime(new Date(y, m - 1, d, 0, 0, 0, 0), AMSTERDAM_TZ);
+}
+
+function amsDayEnd(ymd: string): Date {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return fromZonedTime(new Date(y, m - 1, d, 23, 59, 59, 999), AMSTERDAM_TZ);
+}
+
+function isoWeekBounds(now: Date): {
+  deze: { key: string; fromYmd: string; toYmd: string };
+  volgende: { key: string; fromYmd: string; toYmd: string };
+} {
+  const info = schouwWeekFromDate(now);
+  const mondayIso = schouwWeekToMondayIso(info.jaar, info.week);
+  const mondayYmd = dayKeyAmsterdam(mondayIso);
+  const sundayYmd = dayKeyAmsterdam(
+    addDays(amsDayStart(mondayYmd), 6)
+  );
+  const nextMondayYmd = dayKeyAmsterdam(
+    addDays(amsDayStart(mondayYmd), 7)
+  );
+  const nextInfo = schouwWeekFromDate(amsDayStart(nextMondayYmd));
+  const nextSundayYmd = dayKeyAmsterdam(
+    addDays(amsDayStart(nextMondayYmd), 6)
+  );
+  return {
+    deze: {
+      key: schouwWeekValue(info.jaar, info.week),
+      fromYmd: mondayYmd,
+      toYmd: sundayYmd,
+    },
+    volgende: {
+      key: schouwWeekValue(nextInfo.jaar, nextInfo.week),
+      fromYmd: nextMondayYmd,
+      toYmd: nextSundayYmd,
+    },
+  };
+}
+
+function countVullingInWeek(opts: {
   adviseur: {
     id: string;
     startdatum?: string | null;
@@ -133,21 +196,32 @@ function countVullingForAdviseur(opts: {
   afblok: Set<string>;
   vrijgave: Set<string>;
   now: Date;
-  daysAhead: number;
-}): { beschikbaar: number; geboekt: number } {
+  weekKey: string;
+  weekFromYmd: string;
+  weekToYmd: string;
+}): WeekVulling {
+  const weekStart = amsDayStart(opts.weekFromYmd);
+  const weekEnd = amsDayEnd(opts.weekToYmd);
+  // Geen verleden: vanaf nu, of vanaf weekstart als die in de toekomst ligt.
+  const fromDate =
+    weekStart.getTime() > opts.now.getTime() ? weekStart : opts.now;
+
   const blocks = generateDayBlocks({
-    daysAhead: opts.daysAhead,
+    daysAhead: 16,
     busy: opts.busy,
-    fromDate: opts.now,
+    fromDate,
     adviseurId: opts.adviseur.id,
   });
 
   let beschikbaar = 0;
   let geboekt = 0;
   for (const b of blocks) {
-    if (isBeforeStartdatum(b.start, opts.adviseur.startdatum)) continue;
+    if (b.start.getTime() > weekEnd.getTime()) continue;
+    if (b.start.getTime() < weekStart.getTime()) continue;
     const wk = weekKeyFromDate(b.start);
-    if (opts.unavailable.has(weekKeyString(wk.jaar, wk.week))) continue;
+    if (weekKeyString(wk.jaar, wk.week) !== opts.weekKey) continue;
+    if (isBeforeStartdatum(b.start, opts.adviseur.startdatum)) continue;
+    if (opts.unavailable.has(opts.weekKey)) continue;
 
     const day = dayKeyAmsterdam(b.start);
     const hour = nearestSlotHour(b.start, opts.adviseur.id);
@@ -168,7 +242,25 @@ function countVullingForAdviseur(opts: {
     if (b.busy) geboekt += 1;
   }
 
-  return { beschikbaar, geboekt };
+  const vrij = Math.max(0, beschikbaar - geboekt);
+  const vulPct =
+    beschikbaar >= ONDERBEZETTING_MIN_BLOKKEN
+      ? Math.round((geboekt / beschikbaar) * 1000) / 10
+      : null;
+
+  return {
+    weekKey: opts.weekKey,
+    beschikbaar,
+    geboekt,
+    vrij,
+    vulPct,
+  };
+}
+
+function weekInBalans(vuls: Array<number | null>): boolean {
+  const nums = vuls.filter((v): v is number => v != null);
+  if (nums.length < 2) return true;
+  return Math.max(...nums) - Math.min(...nums) <= ONDERBEZETTING_GAP_PP;
 }
 
 export async function loadOnderbezettingSnapshot(
@@ -179,6 +271,20 @@ export async function loadOnderbezettingSnapshot(
   if (!opts?.bypassCache && cache && cache.expiresAt > now.getTime()) {
     return cache.snapshot;
   }
+
+  const weeks = isoWeekBounds(now);
+  const empty: OnderbezettingSnapshot = {
+    at: now.getTime(),
+    avgVulPct: null,
+    adviseurs: [],
+    onderbezet: [],
+    opVulPct: [],
+    inBalans: true,
+    prioHorizon: "balans",
+    dezeWeekKey: weeks.deze.key,
+    volgendeWeekKey: weeks.volgende.key,
+    hotProvincies: new Set(),
+  };
 
   const selectFull =
     "id, naam, email, actief, geblokkeerd, rol, bel_planning, start_adres, startdatum, start_vanaf_huis_maandag, voorkeur_straal_min, voorkeur_extra_provincies";
@@ -226,15 +332,6 @@ export async function loadOnderbezettingSnapshot(
 
   const planbaar = (advRows as AdvRow[]).filter((a) => isPlanbaarAdviseur(a));
   const ids = planbaar.map((a) => a.id);
-  const empty: OnderbezettingSnapshot = {
-    at: now.getTime(),
-    avgVulPct: null,
-    adviseurs: [],
-    onderbezet: [],
-    opVulPct: [],
-    inBalans: true,
-    hotProvincies: new Set(),
-  };
   if (ids.length === 0) {
     cache = { expiresAt: now.getTime() + CACHE_TTL_MS, snapshot: empty };
     return empty;
@@ -243,10 +340,8 @@ export async function loadOnderbezettingSnapshot(
   const z = toZonedTime(now, AMSTERDAM_TZ);
   const y = getISOWeekYear(z);
   const van = dayKeyAmsterdam(now);
-  const totDate = new Date(
-    now.getTime() + ONDERBEZETTING_HORIZON_DAYS * 86_400_000
-  );
-  const tot = dayKeyAmsterdam(totDate);
+  const tot = weeks.volgende.toYmd;
+  const totEnd = amsDayEnd(tot);
 
   const [unavailableByAdviseur, afblok, vrijgave, afsprakenRes] =
     await Promise.all([
@@ -258,7 +353,7 @@ export async function loadOnderbezettingSnapshot(
         .select("adviseur_id, start_at, end_at, status, soort")
         .in("adviseur_id", ids)
         .gte("start_at", now.toISOString())
-        .lte("start_at", totDate.toISOString())
+        .lte("start_at", totEnd.toISOString())
         .neq("status", "geannuleerd"),
     ]);
 
@@ -271,25 +366,30 @@ export async function loadOnderbezettingSnapshot(
   }[];
 
   const adviseurs: AdviseurVulling[] = [];
-  const vulValues: number[] = [];
 
   for (const a of planbaar) {
     const busy = busyFromAfspraken(afspraken, a.id);
-    const { beschikbaar, geboekt } = countVullingForAdviseur({
+    const unavailable = unavailableByAdviseur.get(a.id) || new Set();
+    const common = {
       adviseur: a,
       busy,
-      unavailable: unavailableByAdviseur.get(a.id) || new Set(),
+      unavailable,
       afblok,
       vrijgave,
       now,
-      daysAhead: ONDERBEZETTING_HORIZON_DAYS,
+    };
+    const dezeWeek = countVullingInWeek({
+      ...common,
+      weekKey: weeks.deze.key,
+      weekFromYmd: weeks.deze.fromYmd,
+      weekToYmd: weeks.deze.toYmd,
     });
-    const vrij = Math.max(0, beschikbaar - geboekt);
-    const vulPct =
-      beschikbaar >= ONDERBEZETTING_MIN_BLOKKEN
-        ? Math.round((geboekt / beschikbaar) * 1000) / 10
-        : null;
-    if (vulPct != null) vulValues.push(vulPct);
+    const volgendeWeek = countVullingInWeek({
+      ...common,
+      weekKey: weeks.volgende.key,
+      weekFromYmd: weeks.volgende.fromYmd,
+      weekToYmd: weeks.volgende.toYmd,
+    });
 
     const voorkeur: AdviseurVoorkeurInput = {
       id: a.id,
@@ -305,24 +405,49 @@ export async function loadOnderbezettingSnapshot(
       ...voorkeur,
       id: a.id,
       naam: a.naam,
-      beschikbaar,
-      geboekt,
-      vrij,
-      vulPct,
+      beschikbaar: dezeWeek.beschikbaar,
+      geboekt: dezeWeek.geboekt,
+      vrij: dezeWeek.vrij,
+      vulPct: dezeWeek.vulPct,
       onderbezet: false,
       voorkeurProvincies,
+      dezeWeek,
+      volgendeWeek,
     });
   }
 
+  const dezeInBalans = weekInBalans(adviseurs.map((a) => a.dezeWeek.vulPct));
+  const volgendeInBalans = weekInBalans(
+    adviseurs.map((a) => a.volgendeWeek.vulPct)
+  );
+
+  let prioHorizon: OnderbezettingPrioHorizon;
+  if (!dezeInBalans) prioHorizon = "deze_week";
+  else if (!volgendeInBalans) prioHorizon = "volgende_week";
+  else prioHorizon = "balans";
+
+  for (const a of adviseurs) {
+    const active =
+      prioHorizon === "volgende_week" ? a.volgendeWeek : a.dezeWeek;
+    a.beschikbaar = active.beschikbaar;
+    a.geboekt = active.geboekt;
+    a.vrij = active.vrij;
+    a.vulPct = active.vulPct;
+  }
+
+  const activeVuls = adviseurs
+    .map((a) => a.vulPct)
+    .filter((v): v is number => v != null);
   const avgVulPct =
-    vulValues.length > 0
+    activeVuls.length > 0
       ? Math.round(
-          (vulValues.reduce((s, v) => s + v, 0) / vulValues.length) * 10
+          (activeVuls.reduce((s, v) => s + v, 0) / activeVuls.length) * 10
         ) / 10
       : null;
 
   for (const a of adviseurs) {
     a.onderbezet =
+      prioHorizon !== "balans" &&
       avgVulPct != null &&
       a.vulPct != null &&
       a.vulPct <= avgVulPct - ONDERBEZETTING_GAP_PP;
@@ -333,19 +458,10 @@ export async function loadOnderbezettingSnapshot(
     y.vrij - x.vrij ||
     x.naam.localeCompare(y.naam, "nl");
 
-  const opVulPct = adviseurs
-    .filter((a) => a.vulPct != null)
-    .sort(byVul);
-
+  const opVulPct = adviseurs.filter((a) => a.vulPct != null).sort(byVul);
   const onderbezet = adviseurs.filter((a) => a.onderbezet).sort(byVul);
+  const inBalans = prioHorizon === "balans";
 
-  const vulNums = opVulPct.map((a) => a.vulPct as number);
-  const inBalans =
-    vulNums.length < 2 ||
-    Math.max(...vulNums) - Math.min(...vulNums) <= ONDERBEZETTING_GAP_PP;
-
-  // Prio-gebieden: altijd de laagste vul% (en verdere onderbezette) zolang
-  // niet in balans — niet alleen wie ≥15pp onder gemiddelde zit.
   const prioAdviseurs = inBalans ? [] : opVulPct;
   const hotProvincies = new Set<NlProvincie>();
   for (const a of prioAdviseurs) {
@@ -359,6 +475,9 @@ export async function loadOnderbezettingSnapshot(
     onderbezet,
     opVulPct,
     inBalans,
+    prioHorizon,
+    dezeWeekKey: weeks.deze.key,
+    volgendeWeekKey: weeks.volgende.key,
     hotProvincies,
   };
   cache = { expiresAt: now.getTime() + CACHE_TTL_MS, snapshot };
@@ -366,9 +485,8 @@ export async function loadOnderbezettingSnapshot(
 }
 
 /**
- * Laagste bezetting (vul%) heeft altijd prio: leads in dat voorkeursgebied
- * eerst. Daarbinnen / bij gelijke vul%: standaard sortBelQueue.
- * Bij ongeveer gelijke vulling (inBalans) → puur normale volgorde.
+ * Laagste vul% op de actieve horizon (deze week, anders volgende week).
+ * Bij balans → normale belvolgorde.
  */
 export function sortOnderbezettingBelQueue(
   leads: Lead[],
@@ -383,7 +501,6 @@ export function sortOnderbezettingBelQueue(
     return sorted;
   }
 
-  /** Laagste vul% van elke adviseur wiens gebied de lead dekt. */
   const bestVulPct = (lead: Lead): number => {
     let best = Number.POSITIVE_INFINITY;
     for (const a of ranked) {
@@ -404,8 +521,8 @@ export function sortOnderbezettingBelQueue(
     const aHit = Number.isFinite(a.vul);
     const bHit = Number.isFinite(b.vul);
     if (aHit !== bHit) return aHit ? -1 : 1;
-    if (a.vul !== b.vul) return a.vul - b.vul; // laagste vul% eerst
-    return a.i - b.i; // behoud normale bel-volgorde bij gelijke vul%
+    if (a.vul !== b.vul) return a.vul - b.vul;
+    return a.i - b.i;
   });
 
   return indexed.map((x) => x.l);

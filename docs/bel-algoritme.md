@@ -45,19 +45,16 @@ Binnen de pool sorteert het systeem zo (hoogste laag wint):
 
 Doel: eerst bel-aandacht naar regio’s waar adviseurs **duidelijk te weinig agenda-vulling** hebben. Als de vulling weer in de buurt van het gemiddelde ligt, gedraagt de bak zich weer als de normale belbak.
 
-### Stap A — Vulpercentage per adviseur
+### Stap A — Vulpercentage per ISO-week
 
-Over de komende **±14 dagen**, voor elke planbare adviseur:
+Per planbare adviseur, apart voor **deze week** en **volgende week**:
 
-- **Beschikbaar** = open planblokken (na week-uit, afblokkingen, startdatum).
+- **Beschikbaar** = open planblokken in die week (na week-uit, afblokkingen; verleden telt niet mee).
 - **Geboekt** = huisbezoeken die die blokken bezetten.
 - **Vul%** = geboekt ÷ beschikbaar × 100  
   (alleen meegeteld als er genoeg blokken zijn, min. 4).
 
-Landelijk **gemiddelde vul%** = gemiddelde over die adviseurs.
-
-**In balans** = verschil tussen hoogste en laagste vul% ≤ **15 procentpunt**  
-→ dan geen regio-boost (normale belvolgorde).
+**In balans (per week)** = verschil hoogste−laagste vul% ≤ **15 procentpunt**.
 
 ### Stap B — Voorkeursgebied van de adviseur
 
@@ -73,12 +70,12 @@ Een lead “hoort bij” een adviseur als de **provincie van de lead-postcode** 
 
 ### Stap C — Prioriteit in deze bak
 
-1. Als vulling **in balans** is → **puur normale belvolgorde**.
-2. Anders: elke lead krijgt de **laagste vul%** van de adviseurs in wiens voorkeursgebied die lead valt.
-3. **Laagste vul% eerst** — de adviseur/regio met de laagste bezetting heeft altijd prio.
-4. Bij gelijke vul% (of leads zonder match): **zelfde sortering als de normale bak** (mail positief → vers → …).
+1. **Eerst deze week.** Verschillen de vul%’s deze week? → leads van de **laagste vul%** eerst.
+2. **Anders volgende week.** Is deze week in balans maar volgende week niet? → zelfde logica op volgende week.
+3. **Beide in balans** → **puur normale belvolgorde**.
+4. Binnen dezelfde vul%: **zelfde sortering als de normale bak** (mail positief → vers → …).
 
-Zo krijgt de leegste agenda altijd voorrang totdat de vulpercentages weer dicht bij elkaar liggen.
+Zo krijgt de leegste agenda **deze week** altijd voorrang; pas als die week recht is, stuurt volgende week.
 
 ---
 
@@ -97,11 +94,11 @@ Belbak kiezen
     │
     ├─ Normaal ─────────────► standaard prioriteit (landelijk)
     ├─ Provincie ───────────► zelfde prioriteit, 1 provincie
-    ├─ Onderbezetting ──────► laagste vul% eerst (voorkeursgebied),
-    │                         bij balans → standaard prioriteit
+    ├─ Onderbezetting ──────► eerst deze week (laagste vul%),
+    │                         anders volgende week; bij balans → standaard
     ├─ Annuleringen ────────► klant-cancels herplannen
     └─ PRIO omplannen ──────► backoffice-PRIO herplannen
 ```
 
 **Standaard prioriteit:** mail positief → verse leads → weinig/oud belpogingen.  
-**Onderbezetting:** adviseur/regio met **laagste vul%** altijd eerst; bij ongeveer gelijke vulling weer normale volgorde.
+**Onderbezetting:** altijd eerst **deze week** op laagste vul%; is die week in balans → **volgende week**; anders normale volgorde.

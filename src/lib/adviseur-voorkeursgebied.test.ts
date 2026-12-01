@@ -9,7 +9,11 @@ import {
 } from "./adviseur-voorkeursgebied";
 import { sortOnderbezettingBelQueue } from "./bel-onderbezetting";
 import type { Lead } from "@/types/database";
-import type { OnderbezettingSnapshot } from "./bel-onderbezetting";
+import type {
+  AdviseurVulling,
+  OnderbezettingSnapshot,
+  WeekVulling,
+} from "./bel-onderbezetting";
 
 assert.equal(clampVoorkeurStraalMin(null), DEFAULT_VOORKEUR_STRAAL_MIN);
 assert.equal(clampVoorkeurStraalMin(20), 30);
@@ -65,42 +69,64 @@ function lead(partial: Partial<Lead> & { id: string; postcode: string }): Lead {
   } as Lead;
 }
 
-const lim = {
+function week(
+  vulPct: number | null,
+  weekKey = "2026-W49"
+): WeekVulling {
+  return {
+    weekKey,
+    beschikbaar: 20,
+    geboekt: vulPct == null ? 0 : Math.round((vulPct / 100) * 20),
+    vrij: vulPct == null ? 20 : 20 - Math.round((vulPct / 100) * 20),
+    vulPct,
+  };
+}
+
+function adv(
+  partial: Partial<AdviseurVulling> & {
+    id: string;
+    naam: string;
+    voorkeurProvincies: AdviseurVulling["voorkeurProvincies"];
+    dezeWeek: WeekVulling;
+    volgendeWeek: WeekVulling;
+  }
+): AdviseurVulling {
+  const active = partial.vulPct != null
+    ? partial
+    : { vulPct: partial.dezeWeek.vulPct };
+  return {
+    start_adres: null,
+    voorkeur_straal_min: 60,
+    voorkeur_extra_provincies: [],
+    beschikbaar: partial.dezeWeek.beschikbaar,
+    geboekt: partial.dezeWeek.geboekt,
+    vrij: partial.dezeWeek.vrij,
+    onderbezet: false,
+    ...partial,
+    vulPct: active.vulPct ?? partial.dezeWeek.vulPct,
+  };
+}
+
+const lim = adv({
   id: "adv-lim",
   naam: "Lim",
   start_adres: "6221 AA Maastricht",
-  voorkeur_straal_min: 60,
-  voorkeur_extra_provincies: [] as string[],
-  beschikbaar: 20,
-  geboekt: 4,
-  vrij: 16,
+  voorkeurProvincies: ["Limburg"],
+  dezeWeek: week(20),
+  volgendeWeek: week(80, "2026-W50"),
   vulPct: 20,
   onderbezet: true,
-  voorkeurProvincies: ["Limburg" as const],
-};
-const utr = {
+});
+const utr = adv({
   id: "adv-utr",
   naam: "Utr",
   start_adres: "3511 AA Utrecht",
-  voorkeur_straal_min: 60,
-  voorkeur_extra_provincies: [] as string[],
-  beschikbaar: 20,
-  geboekt: 14,
-  vrij: 6,
+  voorkeurProvincies: ["Utrecht"],
+  dezeWeek: week(70),
+  volgendeWeek: week(25, "2026-W50"),
   vulPct: 70,
   onderbezet: false,
-  voorkeurProvincies: ["Utrecht" as const],
-};
-
-const snapshot: OnderbezettingSnapshot = {
-  at: Date.now(),
-  avgVulPct: 45,
-  adviseurs: [lim, utr],
-  onderbezet: [lim],
-  opVulPct: [lim, utr], // laagste vul% eerst
-  inBalans: false,
-  hotProvincies: new Set(["Limburg", "Utrecht"]),
-};
+});
 
 const leads = [
   lead({
@@ -111,23 +137,71 @@ const leads = [
   lead({
     id: "l-lim",
     postcode: "6221",
-    created_at: "2026-11-10T10:00:00+01:00", // ouder
+    created_at: "2026-11-10T10:00:00+01:00",
   }),
 ];
 
-const sorted = sortOnderbezettingBelQueue(leads, snapshot);
-assert.equal(sorted[0]?.id, "l-lim", "laagste vul% (Limburg 20%) altijd eerst");
-assert.equal(sorted[1]?.id, "l-utr");
+// Deze week uit balans → Limburg (20%) eerst
+const dezeWeek: OnderbezettingSnapshot = {
+  at: Date.now(),
+  avgVulPct: 45,
+  adviseurs: [lim, utr],
+  onderbezet: [lim],
+  opVulPct: [lim, utr],
+  inBalans: false,
+  prioHorizon: "deze_week",
+  dezeWeekKey: "2026-W49",
+  volgendeWeekKey: "2026-W50",
+  hotProvincies: new Set(["Limburg", "Utrecht"]),
+};
+assert.equal(
+  sortOnderbezettingBelQueue(leads, dezeWeek)[0]?.id,
+  "l-lim",
+  "deze week: laagste vul% eerst"
+);
+
+// Deze week in balans, volgende week niet → Utrecht (25% volgende week) eerst
+const limNext = adv({
+  ...lim,
+  dezeWeek: week(55),
+  volgendeWeek: week(80, "2026-W50"),
+  vulPct: 80,
+  onderbezet: false,
+});
+const utrNext = adv({
+  ...utr,
+  dezeWeek: week(60),
+  volgendeWeek: week(25, "2026-W50"),
+  vulPct: 25,
+  onderbezet: true,
+});
+const volgendeWeek: OnderbezettingSnapshot = {
+  at: Date.now(),
+  avgVulPct: 52.5,
+  adviseurs: [limNext, utrNext],
+  onderbezet: [utrNext],
+  opVulPct: [utrNext, limNext],
+  inBalans: false,
+  prioHorizon: "volgende_week",
+  dezeWeekKey: "2026-W49",
+  volgendeWeekKey: "2026-W50",
+  hotProvincies: new Set(["Limburg", "Utrecht"]),
+};
+assert.equal(
+  sortOnderbezettingBelQueue(leads, volgendeWeek)[0]?.id,
+  "l-utr",
+  "volgende week: laagste vul% eerst als deze week ok is"
+);
 
 const balanced: OnderbezettingSnapshot = {
-  ...snapshot,
+  ...dezeWeek,
   inBalans: true,
+  prioHorizon: "balans",
   onderbezet: [],
   hotProvincies: new Set(),
 };
-const sortedBalanced = sortOnderbezettingBelQueue(leads, balanced);
 assert.equal(
-  sortedBalanced[0]?.id,
+  sortOnderbezettingBelQueue(leads, balanced)[0]?.id,
   "l-utr",
   "in balans: normale verse-first sort"
 );
