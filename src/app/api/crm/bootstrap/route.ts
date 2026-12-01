@@ -47,14 +47,17 @@ export async function GET() {
         if (eigenScope) q = q.eq("adviseur_id", me);
         return q;
       });
-    let afspraken: unknown[] = [];
-    try {
-      afspraken = await loadAfspraken(afspraakSelectFull);
-    } catch {
-      afspraken = await loadAfspraken(afspraakSelectBasic);
-    }
-    const [leads, offertesRaw, projecten, facturen, sCount] =
+    // Parallel met leads/offertes/… — zelfde data, kortere wall-clock.
+    const loadAfsprakenSafe = async () => {
+      try {
+        return await loadAfspraken(afspraakSelectFull);
+      } catch {
+        return await loadAfspraken(afspraakSelectBasic);
+      }
+    };
+    const [afspraken, leads, offertesRaw, projecten, facturen, sCount] =
       await Promise.all([
+        loadAfsprakenSafe(),
         fetchAllRows((from, to) => {
           let q = sb
             .from("leads")

@@ -565,8 +565,11 @@ export function CrmShell() {
     if (!hadCache) setLoading(true);
     setError(null);
     try {
-      // Primair: service-role bootstrap (betrouwbaar voor admin / alle data)
-      const boot = await fetch("/api/crm/bootstrap", { cache: "no-store" });
+      // Primair: bootstrap + adviseurs parallel (zelfde einddata, kortere wait)
+      const [boot, advRes] = await Promise.all([
+        fetch("/api/crm/bootstrap", { cache: "no-store" }),
+        fetch("/api/adviseurs?include_inactive=1", { cache: "no-store" }),
+      ]);
       const bootData = await boot.json().catch(() => ({}));
       if (boot.ok) {
         const nextLeads = (bootData.leads as Lead[]) || [];
@@ -582,9 +585,6 @@ export function CrmShell() {
         setFacturen(nextFacturen);
         setInstroomCount(nextInstroom);
         let nextAdviseurs: Adviseur[] = [];
-        const advRes = await fetch("/api/adviseurs?include_inactive=1", {
-          cache: "no-store",
-        });
         const advData = await advRes.json().catch(() => ({}));
         if (advRes.ok) {
           nextAdviseurs = (advData.adviseurs as Adviseur[]) || [];
@@ -666,12 +666,19 @@ export function CrmShell() {
       setProjecten(nextProjecten);
       setFacturen(nextFacturen);
       setInstroomCount(nextInstroom);
+      // Adviseurs parallel met anon-fallback (zelfde data)
       let nextAdviseurs: Adviseur[] = [];
-      const advRes = await fetch("/api/adviseurs?include_inactive=1");
-      const advData = await advRes.json();
       if (advRes.ok) {
+        const advData = await advRes.json().catch(() => ({}));
         nextAdviseurs = (advData.adviseurs as Adviseur[]) || [];
         setAdviseurs(nextAdviseurs);
+      } else {
+        const advFallback = await fetch("/api/adviseurs?include_inactive=1");
+        const advData = await advFallback.json().catch(() => ({}));
+        if (advFallback.ok) {
+          nextAdviseurs = (advData.adviseurs as Adviseur[]) || [];
+          setAdviseurs(nextAdviseurs);
+        }
       }
       writeCrmBootstrapCache({
         leads: nextLeads,
@@ -999,17 +1006,30 @@ export function CrmShell() {
     [belLeads, appointmentLeadIds, terugbelDueCount]
   );
 
-  const backofficeActieCount = useMemo(
-    () =>
-      actiesVoorActiesTab(
-        openBackofficeActies(scopedProjecten, scopedFacturen, new Date(), {
-          leads: scopedLeads,
-          afspraken,
-          adviseurs,
-        })
-      ).length,
-    [scopedProjecten, scopedFacturen, scopedLeads, afspraken, adviseurs]
-  );
+  const backofficeActieCount = useMemo(() => {
+    // Geen projecten-tab → badge niet zichtbaar; zware scan overslaan (zelfde UX).
+    if (
+      !userRol ||
+      !magTab(userRol, "projecten", { email: sessionUser?.email })
+    ) {
+      return 0;
+    }
+    return actiesVoorActiesTab(
+      openBackofficeActies(scopedProjecten, scopedFacturen, new Date(), {
+        leads: scopedLeads,
+        afspraken,
+        adviseurs,
+      })
+    ).length;
+  }, [
+    userRol,
+    sessionUser?.email,
+    scopedProjecten,
+    scopedFacturen,
+    scopedLeads,
+    afspraken,
+    adviseurs,
+  ]);
 
   const counts = {
     bellen: belQueueCount,
