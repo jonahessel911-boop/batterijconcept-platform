@@ -42,3 +42,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Claude outputs (lokale notities, verslagen, screenshots)
+/Claude outputs/
