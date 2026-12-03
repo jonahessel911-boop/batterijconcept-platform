@@ -247,8 +247,10 @@ function installatieKoppelIdVoorBar(
   bar: PlanbordBar,
   koppels: InstallatiePartnerKoppel[]
 ): string | null {
-  const id = bar.project.installatie_koppel_id;
-  if (id) return id;
+  const id = (bar.project.installatie_koppel_id || "").trim();
+  // Alleen als het koppel in de (actieve) lijst staat — anders verdwijnt
+  // de job tussen inactieve teams en "Zonder koppel".
+  if (id && koppels.some((k) => k.id === id)) return id;
   const tg = bar.project.installatie_teamgenoot_id;
   if (tg) {
     const viaMonteur = koppels.find((k) => koppelBevatMonteur(k, tg));
