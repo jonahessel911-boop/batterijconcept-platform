@@ -47,6 +47,11 @@ export type AdviseurVoorkeurInput = {
   centrum?: LatLng | null;
   voorkeur_straal_min?: number | null;
   voorkeur_extra_provincies?: string[] | null;
+  /**
+   * Harde lock: alleen planbaar in deze provincies.
+   * Leeg/null = geen lock. Soft voorkeursgebied blijft apart.
+   */
+  voorkeur_alleen_provincies?: string[] | null;
 };
 
 export function clampVoorkeurStraalMin(raw: unknown): number {
@@ -134,10 +139,37 @@ export function effectiveVoorkeurProvincies(
   return out;
 }
 
+/**
+ * Harde regio-lock voor planning.
+ * Lege lijst = overal toegestaan. Anders: lead-provincie moet in de lijst zitten.
+ */
+export function hardAlleenProvincies(
+  a: { voorkeur_alleen_provincies?: string[] | null }
+): NlProvincie[] {
+  return normalizeExtraProvincies(a.voorkeur_alleen_provincies);
+}
+
+export function hasHardProvincieLock(a: {
+  voorkeur_alleen_provincies?: string[] | null;
+}): boolean {
+  return hardAlleenProvincies(a).length > 0;
+}
+
+export function adviseurHardAllowedForLead(
+  lead: { postcode?: string | null },
+  a: { voorkeur_alleen_provincies?: string[] | null }
+): boolean {
+  const only = hardAlleenProvincies(a);
+  if (only.length === 0) return true;
+  const raw = provincieVanPostcode(lead.postcode);
+  return isNlProvincie(raw) && only.includes(raw);
+}
+
 export function leadInVoorkeurGebied(
   lead: { postcode?: string | null },
   a: AdviseurVoorkeurInput
 ): boolean {
+  if (!adviseurHardAllowedForLead(lead, a)) return false;
   const raw = provincieVanPostcode(lead.postcode);
   if (!isNlProvincie(raw)) return false;
   return effectiveVoorkeurProvincies(a).has(raw);

@@ -35,6 +35,7 @@ import {
 } from "@/lib/slots";
 import { buildDurationMap } from "@/lib/travel-time";
 import { loadAdviseurConversieMap } from "@/lib/adviseur-conversie";
+import { adviseurHardAllowedForLead } from "@/lib/adviseur-voorkeursgebied";
 import {
   ensureStartAdresCountry,
   isUsableStartAdres,
@@ -300,6 +301,7 @@ type AdviseurRow = {
   rol?: string | null;
   bel_planning?: boolean | null;
   geblokkeerd?: boolean | null;
+  voorkeur_alleen_provincies?: string[] | null;
 };
 
 /** Vertrekpunt voor reistijd: startadres, anders factuuradres. */
@@ -509,7 +511,7 @@ export async function loadBestSlotsForLead(
   const { data: adviseursRaw, error: advErr } = await sb
     .from("adviseurs")
     .select(
-      "id, naam, email, actief, geblokkeerd, bel_planning, start_adres, start_vanaf_huis_maandag, startdatum, factuur_adres, factuur_postcode, factuur_plaats, rol"
+      "id, naam, email, actief, geblokkeerd, bel_planning, start_adres, start_vanaf_huis_maandag, startdatum, factuur_adres, factuur_postcode, factuur_plaats, rol, voorkeur_alleen_provincies"
     )
     .order("naam");
 
@@ -521,6 +523,7 @@ export async function loadBestSlotsForLead(
       advErr.message?.includes("startdatum") ||
       advErr.message?.includes("factuur_") ||
       advErr.message?.includes("rol") ||
+      advErr.message?.includes("voorkeur_alleen_provincies") ||
       advErr.code === "42703";
     if (!missingCol) {
       return {
@@ -572,8 +575,18 @@ export async function loadBestSlotsForLead(
       if (self) adviseurs = [self];
     }
   }
+  // Harde regio-lock: alleen planbaar in ingestelde provincies.
+  adviseurs = adviseurs.filter((a) =>
+    adviseurHardAllowedForLead(leadRow, a)
+  );
   if (adviseurs.length === 0) {
-    return { ok: false, status: 404, error: "Geen actieve adviseurs" };
+    return {
+      ok: false,
+      status: 404,
+      error: onlyAdviseurId
+        ? "Deze adviseur is niet planbaar in deze regio"
+        : "Geen adviseurs beschikbaar voor deze regio",
+    };
   }
 
   const conversieMap = await loadAdviseurConversieMap(

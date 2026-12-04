@@ -68,9 +68,10 @@ Elke adviseur heeft een voorkeursgebied (instelbaar bij de adviseur):
 |-----------|---------|-----------|
 | **Centrum** | Startadres | Home-provincie hoort er altijd bij. |
 | **Straal** | **60 min** (keuze 45/60/75/90) | Geschatte max-rijtijd (geen live Maps). Provincies waarvan het middelpunt binnen die schatting valt, tellen mee. |
-| **Extra provincies** | leeg | Hard erbij, ook als ze buiten de straal liggen. |
+| **Extra provincies** | leeg | Soft: hard erbij, ook als ze buiten de straal liggen. |
+| **Alleen deze provincie(s)** | leeg | **Hard lock:** alleen planbaar in deze provincies; elders niet zichtbaar voor de planner. |
 
-Een lead “hoort bij” een adviseur als de **provincie van de lead-postcode** in diens voorkeursgebied zit.
+Een lead “hoort bij” een adviseur (soft) als de **provincie van de lead-postcode** in diens voorkeursgebied zit. Met harde lock geldt dat eerst.
 
 ### Stap C — Prioriteit in deze bak
 

@@ -309,7 +309,7 @@ export async function PATCH(req: NextRequest) {
 
       const { data: nieuweAdviseur, error: advErr } = await sb
         .from("adviseurs")
-        .select("id, naam, email, actief")
+        .select("id, naam, email, actief, voorkeur_alleen_provincies")
         .eq("id", newAdviseurId)
         .maybeSingle();
       if (advErr || !nieuweAdviseur) {
@@ -323,6 +323,33 @@ export async function PATCH(req: NextRequest) {
           { error: "Deze adviseur is niet actief" },
           { status: 400 }
         );
+      }
+
+      if (afspraakBlokkeertAgenda(afspraak.soort as string | null)) {
+        const leadPc =
+          (
+            afspraak as {
+              leads?: { postcode?: string | null } | null;
+            }
+          ).leads?.postcode ?? null;
+        const { adviseurHardAllowedForLead, hardAlleenProvincies } =
+          await import("@/lib/adviseur-voorkeursgebied");
+        if (
+          !adviseurHardAllowedForLead(
+            { postcode: leadPc },
+            nieuweAdviseur as { voorkeur_alleen_provincies?: string[] | null }
+          )
+        ) {
+          const only = hardAlleenProvincies(
+            nieuweAdviseur as { voorkeur_alleen_provincies?: string[] | null }
+          );
+          return NextResponse.json(
+            {
+              error: `${(nieuweAdviseur.naam as string | null)?.trim() || "Deze adviseur"} mag alleen afspraken in ${only.join(", ")}`,
+            },
+            { status: 409 }
+          );
+        }
       }
 
       // Alleen intern: geen mail, geen overlap-check (mag over andere afspraken).

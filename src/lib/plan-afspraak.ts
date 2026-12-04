@@ -161,6 +161,42 @@ export async function planAfspraak(
     };
   }
 
+  if (isHuisbezoek) {
+    const [{ data: leadPc }, { data: advLock }] = await Promise.all([
+      sb
+        .from("leads")
+        .select("postcode")
+        .eq("id", input.lead_id)
+        .maybeSingle(),
+      sb
+        .from("adviseurs")
+        .select("voorkeur_alleen_provincies, naam")
+        .eq("id", input.adviseur_id)
+        .maybeSingle(),
+    ]);
+    if (advLock) {
+      const { adviseurHardAllowedForLead, hardAlleenProvincies } = await import(
+        "@/lib/adviseur-voorkeursgebied"
+      );
+      const allowed = adviseurHardAllowedForLead(
+        { postcode: (leadPc as { postcode?: string | null } | null)?.postcode },
+        advLock as { voorkeur_alleen_provincies?: string[] | null }
+      );
+      if (!allowed) {
+        const only = hardAlleenProvincies(
+          advLock as { voorkeur_alleen_provincies?: string[] | null }
+        );
+        const naam =
+          (advLock as { naam?: string | null }).naam?.trim() || "Deze adviseur";
+        return {
+          ok: false,
+          status: 409,
+          error: `${naam} mag alleen afspraken in ${only.join(", ")}`,
+        };
+      }
+    }
+  }
+
   const start =
     input.start_at instanceof Date
       ? input.start_at

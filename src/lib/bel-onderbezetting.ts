@@ -287,7 +287,7 @@ export async function loadOnderbezettingSnapshot(
   };
 
   const selectFull =
-    "id, naam, email, actief, geblokkeerd, rol, bel_planning, start_adres, startdatum, start_vanaf_huis_maandag, voorkeur_straal_min, voorkeur_extra_provincies";
+    "id, naam, email, actief, geblokkeerd, rol, bel_planning, start_adres, startdatum, start_vanaf_huis_maandag, voorkeur_straal_min, voorkeur_extra_provincies, voorkeur_alleen_provincies";
   const selectBasic =
     "id, naam, email, actief, geblokkeerd, rol, bel_planning, start_adres, startdatum";
 
@@ -302,7 +302,8 @@ export async function loadOnderbezettingSnapshot(
       if (
         error.code === "42703" ||
         msg.includes("voorkeur_straal") ||
-        msg.includes("voorkeur_extra")
+        msg.includes("voorkeur_extra") ||
+        msg.includes("voorkeur_alleen")
       ) {
         const retry = await sb
           .from("adviseurs")
@@ -328,6 +329,7 @@ export async function loadOnderbezettingSnapshot(
     bel_planning?: boolean | null;
     startdatum?: string | null;
     start_vanaf_huis_maandag?: boolean | null;
+    voorkeur_alleen_provincies?: string[] | null;
   };
 
   const planbaar = (advRows as AdvRow[]).filter((a) => isPlanbaarAdviseur(a));
@@ -397,6 +399,9 @@ export async function loadOnderbezettingSnapshot(
       voorkeur_straal_min: clampVoorkeurStraalMin(a.voorkeur_straal_min),
       voorkeur_extra_provincies: normalizeExtraProvincies(
         a.voorkeur_extra_provincies
+      ),
+      voorkeur_alleen_provincies: normalizeExtraProvincies(
+        a.voorkeur_alleen_provincies
       ),
     };
     const voorkeurProvincies = [...effectiveVoorkeurProvincies(voorkeur)];

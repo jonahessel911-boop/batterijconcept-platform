@@ -5,6 +5,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { nl } from "date-fns/locale";
 import type { Adviseur, Afspraak, Lead } from "@/types/database";
 import { isAdminAdviseur } from "@/lib/admin-adviseur";
+import { adviseurHardAllowedForLead } from "@/lib/adviseur-voorkeursgebied";
 import { isBelPlanAdviseur } from "@/lib/rollen";
 import { AMSTERDAM_TZ, formatTimeNl } from "@/lib/format";
 import { FastDirectionButton } from "./FastDirectionButton";
@@ -72,18 +73,22 @@ export function LeadAfspraakPlannen({
   defaultAdviseurId?: string | null;
 }) {
   const planAdviseurs = useMemo(() => {
-    const list = adviseurs.filter(
-      (a) => a.actief && !isAdminAdviseur(a) && isBelPlanAdviseur(a)
-    );
+    const list = adviseurs.filter((a) => {
+      if (!(a.actief && !isAdminAdviseur(a) && isBelPlanAdviseur(a))) {
+        return false;
+      }
+      return adviseurHardAllowedForLead(lead, a);
+    });
     if (lockAdviseur && defaultAdviseurId) {
       const self = list.find((a) => a.id === defaultAdviseurId);
       if (self) return [self];
       const raw = adviseurs.find((a) => a.id === defaultAdviseurId);
       // Nooit terugvallen op alle adviseurs — alleen eigen agenda.
-      return raw ? [raw] : [];
+      if (raw && adviseurHardAllowedForLead(lead, raw)) return [raw];
+      return [];
     }
     return list;
-  }, [adviseurs, lockAdviseur, defaultAdviseurId]);
+  }, [adviseurs, lockAdviseur, defaultAdviseurId, lead]);
 
   const preferred =
     (lockAdviseur && defaultAdviseurId) ||

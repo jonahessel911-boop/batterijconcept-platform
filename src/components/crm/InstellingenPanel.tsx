@@ -388,6 +388,9 @@ export function InstellingenPanel({
       voorkeur_extra_provincies: normalizeExtraProvincies(
         a.voorkeur_extra_provincies
       ),
+      voorkeur_alleen_provincies: normalizeExtraProvincies(
+        a.voorkeur_alleen_provincies
+      ),
       bedrijfsnaam: a.bedrijfsnaam ?? "",
       kvk_nummer: a.kvk_nummer ?? "",
       btw_nummer: a.btw_nummer ?? "",
@@ -690,6 +693,9 @@ export function InstellingenPanel({
           voorkeur_extra_provincies: normalizeExtraProvincies(
             draft.voorkeur_extra_provincies
           ),
+          voorkeur_alleen_provincies: normalizeExtraProvincies(
+            draft.voorkeur_alleen_provincies
+          ),
         };
         const res = await fetch("/api/adviseurs", {
           method: "PATCH",
@@ -724,6 +730,9 @@ export function InstellingenPanel({
         ),
         voorkeur_extra_provincies: normalizeExtraProvincies(
           draft.voorkeur_extra_provincies
+        ),
+        voorkeur_alleen_provincies: normalizeExtraProvincies(
+          draft.voorkeur_alleen_provincies
         ),
       };
       if (isSalesRol(draft.rol)) {
@@ -1298,6 +1307,51 @@ export function InstellingenPanel({
                   })}
                 </div>
               </div>
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="text-[12px] font-medium text-ink">
+                  Alleen deze provincie(s) (hard)
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Leeg = overal planbaar. Gezet = alleen afspraken in deze
+                  provincies; elders niet zichtbaar voor de planner.
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {NL_PROVINCIES.map((p) => {
+                    const only = normalizeExtraProvincies(
+                      draft.voorkeur_alleen_provincies
+                    );
+                    const on = only.includes(p);
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() =>
+                          setDraft((d) => {
+                            if (!d) return d;
+                            const cur = normalizeExtraProvincies(
+                              d.voorkeur_alleen_provincies
+                            );
+                            const next = on
+                              ? cur.filter((x) => x !== p)
+                              : [...cur, p];
+                            return {
+                              ...d,
+                              voorkeur_alleen_provincies: next,
+                            };
+                          })
+                        }
+                        className={
+                          on
+                            ? "rounded-full border border-[#C45A12]/40 bg-[#FFF0E6] px-2.5 py-1 text-[11px] font-semibold text-[#C45A12]"
+                            : "rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-wash"
+                        }
+                      >
+                        {p}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1843,6 +1897,51 @@ export function InstellingenPanel({
                           >
                             {p}
                             {isHome ? " · home" : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="mt-4 border-t border-line pt-3">
+                    <p className="text-[12px] font-medium text-ink">
+                      Alleen deze provincie(s) (hard)
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Leeg = overal planbaar. Gezet = alleen afspraken in deze
+                      provincies; elders niet zichtbaar voor de planner.
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {NL_PROVINCIES.map((p) => {
+                        const only = normalizeExtraProvincies(
+                          draft.voorkeur_alleen_provincies
+                        );
+                        const on = only.includes(p);
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() =>
+                              setDraft((d) => {
+                                if (!d) return d;
+                                const cur = normalizeExtraProvincies(
+                                  d.voorkeur_alleen_provincies
+                                );
+                                const next = on
+                                  ? cur.filter((x) => x !== p)
+                                  : [...cur, p];
+                                return {
+                                  ...d,
+                                  voorkeur_alleen_provincies: next,
+                                };
+                              })
+                            }
+                            className={
+                              on
+                                ? "rounded-full border border-[#C45A12]/40 bg-[#FFF0E6] px-2.5 py-1 text-[11px] font-semibold text-[#C45A12]"
+                                : "rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-wash"
+                            }
+                          >
+                            {p}
                           </button>
                         );
                       })}

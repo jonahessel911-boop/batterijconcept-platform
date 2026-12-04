@@ -14,6 +14,7 @@ import {
   normalizeRol,
   type GebruikerRol,
 } from "@/lib/rollen";
+import { adviseurHardAllowedForLead } from "@/lib/adviseur-voorkeursgebied";
 import { AMSTERDAM_TZ, adresRegel, formatDateTimeNl, formatTimeNl } from "@/lib/format";
 import {
   MAX_BELPOGINGEN,
@@ -284,17 +285,30 @@ export function BelPanel({
   }, [adviseurs, defaultAdviseurId]);
 
   const planAdviseurs = useMemo(() => {
-    const list = adviseurs.filter(
-      (a) => a.actief && !isAdminAdviseur(a) && isBelPlanAdviseur(a)
-    );
+    const leadForLock = claimedLead || leads.find((l) => l.id === currentId);
+    const list = adviseurs.filter((a) => {
+      if (!(a.actief && !isAdminAdviseur(a) && isBelPlanAdviseur(a))) {
+        return false;
+      }
+      if (leadForLock && !adviseurHardAllowedForLead(leadForLock, a)) {
+        return false;
+      }
+      return true;
+    });
     if (lockAdviseur && defaultAdviseurId) {
       const self = list.find((a) => a.id === defaultAdviseurId);
       if (self) return [self];
       const raw = adviseurs.find((a) => a.id === defaultAdviseurId);
-      return raw ? [raw] : [];
+      if (
+        raw &&
+        (!leadForLock || adviseurHardAllowedForLead(leadForLock, raw))
+      ) {
+        return [raw];
+      }
+      return [];
     }
     return list;
-  }, [adviseurs, lockAdviseur, defaultAdviseurId]);
+  }, [adviseurs, lockAdviseur, defaultAdviseurId, claimedLead, leads, currentId]);
 
   /** Terugbel/warme terugbel: adviseur, callcenter én backoffice (ook bij lockAdviseur). */
   const terugbelMedewerkers = useMemo(() => {

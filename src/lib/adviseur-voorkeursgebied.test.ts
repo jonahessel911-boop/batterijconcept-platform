@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   DEFAULT_VOORKEUR_STRAAL_MIN,
+  adviseurHardAllowedForLead,
   clampVoorkeurStraalMin,
   effectiveVoorkeurProvincies,
   homeProvincieFromStartAdres,
@@ -56,6 +57,32 @@ assert.equal(
 assert.equal(
   leadInVoorkeurGebied({ postcode: "9711" }, utrechtAdv), // Groningen
   geb.has("Groningen")
+);
+
+assert.equal(
+  adviseurHardAllowedForLead({ postcode: "9711" }, {}),
+  true
+);
+assert.equal(
+  adviseurHardAllowedForLead(
+    { postcode: "8901" }, // Fryslân
+    { voorkeur_alleen_provincies: ["Fryslân"] }
+  ),
+  true
+);
+assert.equal(
+  adviseurHardAllowedForLead(
+    { postcode: "3511" }, // Utrecht
+    { voorkeur_alleen_provincies: ["Fryslân"] }
+  ),
+  false
+);
+assert.equal(
+  leadInVoorkeurGebied(
+    { postcode: "6221" },
+    { ...utrechtAdv, voorkeur_alleen_provincies: ["Fryslân"] }
+  ),
+  false
 );
 
 function lead(partial: Partial<Lead> & { id: string; postcode: string }): Lead {

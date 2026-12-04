@@ -215,6 +215,11 @@ export interface Adviseur {
    * Extra NL-provincies die altijd tot het voorkeursgebied horen.
    */
   voorkeur_extra_provincies?: string[] | null;
+  /**
+   * Harde lock: alleen planbaar voor leads in deze NL-provincies.
+   * Leeg = overal zichtbaar voor planner.
+   */
+  voorkeur_alleen_provincies?: string[] | null;
   /** CRM-rol */
   rol?: GebruikerRol | null;
   /** Pad in storage-bucket adviseur-fotos */
