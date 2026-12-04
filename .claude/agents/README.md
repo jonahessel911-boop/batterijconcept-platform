@@ -23,6 +23,18 @@ Claude Code kent geen hiërarchie van "hoofdsessie met subsessies" in de UI. In 
 De lanes zijn een voorkeur, geen grens: elke subdeveloper kan elke dev-taak aan. Ze bepalen vooral
 welke subagent als eerste wordt voorgesteld voor een bepaalde taak.
 
+## Domeinagents
+
+Naast de subdevelopers zijn er agents voor een vakgebied. Die kennen hun eigen hoek van de
+repo en hun eigen guardrails.
+
+| Agent       | Domein                                                                  |
+| ----------- | ----------------------------------------------------------------------- |
+| `marketing` | Leads, Meta en TikTok, ad spend, attributie, marketingrapportage         |
+| `finance`   | Facturen, creditfacturen, uitbetalingen, commissie, Warmtefonds, cashflow |
+| `operations`| Planning, installaties, schouw, uitvoering                               |
+| `rapportage`| Dashboards en cijferoverzichten over de domeinen heen                    |
+
 ## Zo roep je ze aan
 
 Zeg in de hoofdsessie wat er moet gebeuren en aan wie, bijvoorbeeld:
