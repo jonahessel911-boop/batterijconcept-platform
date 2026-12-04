@@ -49,7 +49,7 @@ export async function GET(
     const { data: afspraak, error } = await sb
       .from("afspraken")
       .select(
-        "id, start_at, end_at, soort, status, manage_token, leads(naam, telefoon, email, straat, huisnummer, toevoeging, postcode, plaats), adviseurs!adviseur_id(naam)"
+        "id, start_at, end_at, soort, status, manage_token, leads(naam, straat, huisnummer, toevoeging, postcode, plaats), adviseurs!adviseur_id(naam)"
       )
       .eq("manage_token", token)
       .single();

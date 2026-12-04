@@ -22,7 +22,6 @@ type AfspraakPayload = {
   id: string;
   start_at: string;
   end_at?: string | null;
-  manage_token: string;
   leads?: Lead | Lead[] | null;
   adviseurs?: Adviseur | Adviseur[] | null;
 };

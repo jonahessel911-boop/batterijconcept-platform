@@ -42,6 +42,53 @@ import { AMSTERDAM_TZ, appendVerzetNotitie } from "@/lib/format";
 
 export const runtime = "nodejs";
 
+/** Minimale publieke afspraak-DTO (geen interne notities / PII buiten adres). */
+function toPublicAfspraak(row: {
+  id: string;
+  start_at: string;
+  end_at?: string | null;
+  status: string;
+  soort?: string | null;
+  leads?: unknown;
+  adviseurs?: unknown;
+}) {
+  const leadRaw = Array.isArray(row.leads) ? row.leads[0] : row.leads;
+  const advRaw = Array.isArray(row.adviseurs)
+    ? row.adviseurs[0]
+    : row.adviseurs;
+  const lead = (leadRaw || null) as {
+    naam?: string | null;
+    straat?: string | null;
+    huisnummer?: string | null;
+    toevoeging?: string | null;
+    postcode?: string | null;
+    plaats?: string | null;
+  } | null;
+  const adviseur = (advRaw || null) as { naam?: string | null } | null;
+
+  return {
+    id: row.id,
+    start_at: row.start_at,
+    end_at: row.end_at ?? null,
+    status: row.status,
+    soort: row.soort ?? null,
+    leads: lead
+      ? {
+          naam: lead.naam ?? null,
+          straat: lead.straat ?? null,
+          huisnummer: lead.huisnummer ?? null,
+          toevoeging: lead.toevoeging ?? null,
+          postcode: lead.postcode ?? null,
+          plaats: lead.plaats ?? null,
+        }
+      : null,
+    adviseurs: adviseur ? { naam: adviseur.naam ?? null } : null,
+  };
+}
+
+const PUBLIC_AFSPRAAK_SELECT =
+  "id, adviseur_id, start_at, end_at, status, soort, leads(naam, straat, huisnummer, toevoeging, postcode, plaats), adviseurs!adviseur_id(naam, startdatum)";
+
 /** GET /api/afspraken/[token] — publieke afspraak + slots */
 export async function GET(
   _req: NextRequest,
@@ -52,9 +99,7 @@ export async function GET(
     const sb = getSupabaseAdmin();
     const { data: afspraak, error } = await sb
       .from("afspraken")
-      .select(
-        "*, leads(naam, email, telefoon, lead_number), adviseurs!adviseur_id(naam, email, startdatum)"
-      )
+      .select(PUBLIC_AFSPRAAK_SELECT)
       .eq("manage_token", token)
       .single();
 
@@ -115,7 +160,10 @@ export async function GET(
       startdatum
     );
 
-    return NextResponse.json({ afspraak, slots });
+    return NextResponse.json({
+      afspraak: toPublicAfspraak(afspraak),
+      slots,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Fout";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -489,6 +537,7 @@ async function afterVerzet(
 
   const email = updated.leads?.email;
   const manageUrl = `${appBaseUrl()}/afspraak/${updated.manage_token}`;
+  let status = (updated as { status?: string }).status || "gepland";
   if (email && afspraakStuurtMail(updated.soort)) {
     const vars = afspraakMailVars({
       naam: updated.leads?.naam || "klant",
@@ -508,6 +557,7 @@ async function afterVerzet(
       }),
     });
     if (sent.ok) {
+      status = "bevestigd";
       await sb
         .from("afspraken")
         .update({ bevestiging_verstuurd: true, status: "bevestigd" })
@@ -515,5 +565,16 @@ async function afterVerzet(
     }
   }
 
-  return NextResponse.json({ ok: true, afspraak: updated });
+  return NextResponse.json({
+    ok: true,
+    afspraak: toPublicAfspraak({
+      id: updated.id,
+      start_at: updated.start_at,
+      end_at: (updated as { end_at?: string | null }).end_at ?? null,
+      status,
+      soort: updated.soort,
+      leads: updated.leads,
+      adviseurs: updated.adviseurs,
+    }),
+  });
 }

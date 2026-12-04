@@ -21,9 +21,12 @@ function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/api/installatie-partners/google/callback"))
     return true;
 
+  // Alleen klant manage-token routes (capability URL).
+  // Staff: /api/afspraken/afboek, niet-gelopen-adviseur → sessie vereist.
   if (
-    pathname.startsWith("/api/afspraken/") &&
-    pathname !== "/api/afspraken/"
+    /^\/api\/afspraken\/[^/]+(?:\/(?:calendar|agenda-track))?\/?$/.test(
+      pathname
+    )
   ) {
     return true;
   }

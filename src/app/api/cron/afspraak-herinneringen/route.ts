@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { requireCronSecret } from "@/lib/cron-auth";
 import { appBaseUrl, sendEmail } from "@/lib/email/postmark";
 import { replyToForAfspraak } from "@/lib/email/adviseur-reply-to";
 import {
@@ -84,14 +85,8 @@ const SELECT_LEGACY =
  * 3. Avond SMS (beide flows)
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.get("authorization");
-    const q = new URL(req.url).searchParams.get("secret");
-    if (auth !== `Bearer ${secret}` && q !== secret) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  }
+  const auth = requireCronSecret(req);
+  if (!auth.ok) return auth.response;
 
   try {
     const sb = getSupabaseAdmin();
