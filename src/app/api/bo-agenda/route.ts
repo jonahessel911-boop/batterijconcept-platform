@@ -35,7 +35,8 @@ function parseSoort(raw: unknown): Soort {
 
 /**
  * GET /api/bo-agenda?adviseur_id=&from=&to=&open=1
- * Persoonlijke agenda + open project-taken voor die medewerker.
+ * Alleen zelf aangemaakte Taken-agenda (bo_agenda).
+ * Projecttaken/acties horen in Acties, niet hier.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireBackofficeSession();
@@ -150,25 +151,11 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    let takenQ = sb
-      .from("project_taken")
-      .select(
-        "id, project_id, titel, status, afdeling, due_at, auto_key, verantwoordelijke_id, projecten(id, project_nummer, titel, leads(naam, plaats))"
-      )
-      .eq("verantwoordelijke_id", adviseurId)
-      .order("due_at", { ascending: true })
-      .limit(300);
-
-    if (openOnly) takenQ = takenQ.neq("status", "done");
-    if (from) takenQ = takenQ.gte("due_at", from);
-    if (to) takenQ = takenQ.lte("due_at", to);
-
-    const { data: projectTaken } = await takenQ;
-
     return NextResponse.json({
       adviseur_id: adviseurId,
       items: agenda || [],
-      project_taken: projectTaken || [],
+      // Compat: UI verwacht het veld; projecttaken blijven in Acties.
+      project_taken: [],
     });
   } catch (e) {
     return NextResponse.json(

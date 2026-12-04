@@ -55,30 +55,11 @@ type AgendaItem = {
   } | null;
 };
 
-type ProjectTaakRow = {
-  id: string;
-  titel: string;
-  status: string;
-  due_at: string | null;
-  afdeling: string | null;
-  categorie?: TaakCategorie | string | null;
-  project_id: string;
-  projecten?: {
-    id?: string;
-    project_nummer?: string | null;
-    titel?: string | null;
-    leads?:
-      | { naam?: string | null; plaats?: string | null }
-      | { naam?: string | null; plaats?: string | null }[]
-      | null;
-  } | null;
-};
-
 type ViewMode = "week" | "list";
 
 type ListRow = {
   key: string;
-  source: "agenda" | "project";
+  source: "agenda";
   id: string;
   titel: string;
   startAt: string | null;
@@ -90,35 +71,20 @@ type ListRow = {
 
 type DayCol = { key: string; label: string; sub: string; weekend: boolean };
 
-type Chip =
-  | {
-      kind: "persoonlijk";
-      id: string;
-      dayKey: string;
-      titel: string;
-      timeLabel: string;
-      detail: string | null;
-      soort: "taak" | "afspraak";
-      overdue: boolean;
-      projectId?: string | null;
-    }
-  | {
-      kind: "project";
-      id: string;
-      dayKey: string;
-      titel: string;
-      timeLabel: string;
-      detail: string | null;
-      projectId: string;
-      overdue: boolean;
-    };
+type Chip = {
+  kind: "persoonlijk";
+  id: string;
+  dayKey: string;
+  titel: string;
+  timeLabel: string;
+  detail: string | null;
+  soort: "taak" | "afspraak";
+  overdue: boolean;
+  projectId?: string | null;
+};
 
 function projectDetailLabel(
-  p:
-    | AgendaItem["projecten"]
-    | ProjectTaakRow["projecten"]
-    | null
-    | undefined
+  p: AgendaItem["projecten"] | null | undefined
 ): string | null {
   if (!p) return null;
   const leadRaw = p.leads;
@@ -176,14 +142,8 @@ function plusOneHour(local: string): string {
   return toDatetimeLocalValue(d);
 }
 
-function leadNaam(t: ProjectTaakRow): string | null {
-  const join = t.projecten?.leads;
-  const L = Array.isArray(join) ? join[0] : join;
-  return L?.naam?.trim() || null;
-}
-
 function projectNummerOf(
-  p: AgendaItem["projecten"] | ProjectTaakRow["projecten"] | null | undefined
+  p: AgendaItem["projecten"] | null | undefined
 ): string | null {
   if (!p) return null;
   return p.project_nummer?.trim() || null;
@@ -270,7 +230,6 @@ export function TakenAgendaPanel({
   const [listSearch, setListSearch] = useState("");
   const [listSearchOpen, setListSearchOpen] = useState(false);
   const [items, setItems] = useState<AgendaItem[]>([]);
-  const [projectTaken, setProjectTaken] = useState<ProjectTaakRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -337,7 +296,6 @@ export function TakenAgendaPanel({
   const load = useCallback(async () => {
     if (!medewerkerId || !fromIso || !toIso) {
       setItems([]);
-      setProjectTaken([]);
       setLoading(false);
       return;
     }
@@ -361,14 +319,9 @@ export function TakenAgendaPanel({
         setError((data as { error: string }).error);
       }
       setItems(((data as { items?: AgendaItem[] }).items || []) as AgendaItem[]);
-      setProjectTaken(
-        ((data as { project_taken?: ProjectTaakRow[] }).project_taken ||
-          []) as ProjectTaakRow[]
-      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Laden mislukt");
       setItems([]);
-      setProjectTaken([]);
     } finally {
       setLoading(false);
     }
@@ -408,28 +361,11 @@ export function TakenAgendaPanel({
       });
     }
 
-    for (const t of projectTaken) {
-      if (!t.due_at) continue;
-      const key = dayKeyOf(t.due_at);
-      const list = map.get(key);
-      if (!list) continue;
-      list.push({
-        kind: "project",
-        id: t.id,
-        dayKey: key,
-        titel: t.titel,
-        timeLabel: formatTimeNl(t.due_at),
-        detail: projectDetailLabel(t.projecten) || leadNaam(t),
-        projectId: t.project_id,
-        overdue: new Date(t.due_at).getTime() < now,
-      });
-    }
-
     for (const [, list] of map) {
       list.sort((a, b) => a.timeLabel.localeCompare(b.timeLabel));
     }
     return map;
-  }, [days, items, projectTaken]);
+  }, [days, items]);
 
   const listRows = useMemo((): ListRow[] => {
     const now = Date.now();
@@ -453,23 +389,6 @@ export function TakenAgendaPanel({
       });
     }
 
-    for (const t of projectTaken) {
-      rows.push({
-        key: `project-${t.id}`,
-        source: "project",
-        id: t.id,
-        titel: t.titel,
-        startAt: t.due_at,
-        projectId: t.project_id || t.projecten?.id || null,
-        projectNummer: projectNummerOf(t.projecten),
-        categorie: defaultTaakCategorie({
-          hasProject: true,
-          categorie: t.categorie,
-        }),
-        overdue: t.due_at ? new Date(t.due_at).getTime() < now : false,
-      });
-    }
-
     rows.sort((a, b) => {
       if (!a.startAt && !b.startAt) return a.titel.localeCompare(b.titel, "nl");
       if (!a.startAt) return 1;
@@ -477,7 +396,7 @@ export function TakenAgendaPanel({
       return a.startAt.localeCompare(b.startAt);
     });
     return rows;
-  }, [items, projectTaken]);
+  }, [items]);
 
   const filteredListRows = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
@@ -574,25 +493,13 @@ export function TakenAgendaPanel({
     setCategorieBusyId(row.key);
     setError(null);
     // Optimistic
-    if (row.source === "agenda") {
-      setItems((prev) =>
-        prev.map((it) =>
-          it.id === row.id ? { ...it, categorie: next } : it
-        )
-      );
-    } else {
-      setProjectTaken((prev) =>
-        prev.map((t) =>
-          t.id === row.id ? { ...t, categorie: next } : t
-        )
-      );
-    }
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === row.id ? { ...it, categorie: next } : it
+      )
+    );
     try {
-      const url =
-        row.source === "agenda"
-          ? `/api/bo-agenda/${row.id}`
-          : `/api/taken/${row.id}`;
-      const res = await fetch(url, {
+      const res = await fetch(`/api/bo-agenda/${row.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ categorie: next }),
@@ -944,29 +851,22 @@ export function TakenAgendaPanel({
                             </span>
                           )}
                         </div>
-                        {row.source === "agenda" ? (
-                          <div className="hidden shrink-0 items-center gap-1 group-hover:flex">
-                            <button
-                              type="button"
-                              onClick={() => void markDone(row.id)}
-                              className="rounded px-1.5 py-0.5 text-[11px] text-[#0F7B6C] hover:bg-[#E8F6EC]"
-                            >
-                              Klaar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void removeItem(row.id)}
-                              className="rounded px-1.5 py-0.5 text-[11px] text-[#9B9A97] hover:bg-[#F1F1EF] hover:text-[#EB5757]"
-                            >
-                              Wis
-                            </button>
-                          </div>
-                        ) : (
-                          <Link2
-                            className="hidden h-3.5 w-3.5 shrink-0 text-[#C0BFBC] group-hover:block"
-                            aria-hidden
-                          />
-                        )}
+                        <div className="hidden shrink-0 items-center gap-1 group-hover:flex">
+                          <button
+                            type="button"
+                            onClick={() => void markDone(row.id)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-[#0F7B6C] hover:bg-[#E8F6EC]"
+                          >
+                            Klaar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeItem(row.id)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-[#9B9A97] hover:bg-[#F1F1EF] hover:text-[#EB5757]"
+                          >
+                            Wis
+                          </button>
+                        </div>
                       </div>
                     </td>
                     <td className="border-r border-[#E9E9E7] px-3 py-1.5 align-middle text-[14px] tabular-nums leading-6 text-[#37352F]">
@@ -1068,17 +968,14 @@ export function TakenAgendaPanel({
                           key={`${c.kind}-${c.id}`}
                           className={[
                             "border px-1.5 py-1 text-left",
-                            c.kind === "project"
-                              ? "border-[#1A4A6E]/25 bg-[#E8F0F6]"
-                              : c.soort === "taak"
-                                ? "border-[#C9A227]/40 bg-[#FFF8D6]"
-                                : "border-[#0D5C32]/25 bg-[#E8F6EC]",
+                            c.soort === "taak"
+                              ? "border-[#C9A227]/40 bg-[#FFF8D6]"
+                              : "border-[#0D5C32]/25 bg-[#E8F6EC]",
                             c.overdue ? "ring-1 ring-[#C45A12]/40" : "",
                           ].join(" ")}
                         >
                           <p className="text-[9px] font-semibold uppercase tracking-wide text-muted">
                             {c.timeLabel}
-                            {c.kind === "project" ? " · taak" : ""}
                           </p>
                           <p className="text-[11px] font-semibold leading-snug text-ink">
                             {c.projectId ? (
@@ -1097,24 +994,22 @@ export function TakenAgendaPanel({
                               {c.detail}
                             </p>
                           ) : null}
-                          {c.kind === "persoonlijk" ? (
-                            <div className="mt-1 flex gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void markDone(c.id)}
-                                className="text-[9px] font-semibold text-green-dark hover:underline"
-                              >
-                                Klaar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void removeItem(c.id)}
-                                className="text-[9px] font-semibold text-muted hover:text-[#C62828]"
-                              >
-                                Wis
-                              </button>
-                            </div>
-                          ) : null}
+                          <div className="mt-1 flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void markDone(c.id)}
+                              className="text-[9px] font-semibold text-green-dark hover:underline"
+                            >
+                              Klaar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void removeItem(c.id)}
+                              className="text-[9px] font-semibold text-muted hover:text-[#C62828]"
+                            >
+                              Wis
+                            </button>
+                          </div>
                         </div>
                       ))
                     )}
@@ -1128,8 +1023,9 @@ export function TakenAgendaPanel({
 
       {viewMode === "week" ? (
         <p className="mt-2 text-[10px] text-muted">
-          Groen = eigen agenda · geel = eigen taak · blauw = projecttaak
-          (toegewezen). Klik op een dagkop om snel iets in te plannen.
+          Alleen zelf aangemaakte agenda-punten · groen = afspraak · geel =
+          taak. Acties/projecttaken staan onder Acties. Klik op een dagkop om
+          iets in te plannen.
         </p>
       ) : null}
     </div>
