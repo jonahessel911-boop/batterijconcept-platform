@@ -1325,6 +1325,12 @@ export interface Factuur {
   afgesproken_betaaldatum?: string | null;
   /** bunq Payment id bij auto-match */
   bunq_payment_id?: number | null;
+  /** Moneybird sales_invoice.id */
+  moneybird_sales_invoice_id?: string | null;
+  /** Moneybird contact.id */
+  moneybird_contact_id?: string | null;
+  /** Moneybird leesbaar factuurnummer (invoice_id) */
+  moneybird_invoice_id?: string | null;
   notities: string | null;
   /** Interne notitie (CRM); niet op klant-PDF */
   interne_notitie?: string | null;

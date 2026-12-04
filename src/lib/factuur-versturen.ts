@@ -113,93 +113,147 @@ export async function verstuurFactuurNaarKlant(
           vervaldatum: factuur.vervaldatum,
         });
   const vervaldatum = amsterdamDatePlusDays(new Date(), betaaltermijnDagen);
-  const factuurVoorPdf = {
-    ...factuur,
-    status: "verzonden" as const,
-    vervaldatum,
-  };
+  const todayYmd = amsterdamDatePlusDays(new Date(), 0);
 
-  const kortingEx = await loadOfferteKortingEx(sb, factuur.offerte_id as string | null);
-  const blob = await buildFactuurPdf({
-    factuur: factuurVoorPdf,
-    lead: factuur.leads,
-    offerte,
-    creditVanNummer,
-    kortingEx,
-  });
-  const pdfBytes = Buffer.from(await blob.arrayBuffer());
-  const filename = `${isCredit ? "credit-" : ""}${factuur.factuur_nummer}.pdf`;
-
-  let trackUrl: string | null = null;
-  try {
-    const offerteId = factuur.offerte_id as string | null;
-    if (offerteId) {
-      const { ensureOfferteTrackToken } = await import(
-        "@/lib/ensure-track-token"
+  // Pilot: aanbetalingsfacturen via Moneybird (als geconfigureerd).
+  let usedMoneybird = false;
+  let moneybirdMessageId: string | undefined;
+  {
+    const { sendFactuurViaMoneybird, shouldSendViaMoneybird } = await import(
+      "@/lib/moneybird/sync-send"
+    );
+    if (shouldSendViaMoneybird(factuur)) {
+      const mb = await sendFactuurViaMoneybird(
+        sb,
+        {
+          id: factuurId,
+          lead_id: factuur.lead_id as string,
+          factuur_nummer: factuur.factuur_nummer,
+          omschrijving: factuur.omschrijving,
+          bedrag_ex_btw: Number(factuur.bedrag_ex_btw),
+          bedrag_inc_btw: Number(factuur.bedrag_inc_btw),
+          btw_bedrag: Number(factuur.btw_bedrag),
+          factuurdatum: todayYmd,
+          vervaldatum,
+          credit_van_factuur_id: factuur.credit_van_factuur_id,
+          moneybird_sales_invoice_id:
+            (factuur as { moneybird_sales_invoice_id?: string | null })
+              .moneybird_sales_invoice_id || null,
+        },
+        factuur.leads as {
+          naam?: string | null;
+          email?: string | null;
+          telefoon?: string | null;
+          straat?: string | null;
+          huisnummer?: string | null;
+          toevoeging?: string | null;
+          postcode?: string | null;
+          plaats?: string | null;
+        } | null,
+        { dueDate: vervaldatum }
       );
-      const { data: offTrack } = await sb
-        .from("offertes")
-        .select("id, track_token")
-        .eq("id", offerteId)
-        .maybeSingle();
-      if (offTrack?.id) {
-        const trackToken = await ensureOfferteTrackToken(
-          sb,
-          offTrack.id,
-          offTrack.track_token
-        );
-        if (trackToken) {
-          const { appBaseUrl } = await import("@/lib/email/postmark");
-          trackUrl = `${appBaseUrl()}/track/${trackToken}`;
-        }
+      if (!mb.ok) {
+        return { ok: false, error: mb.error, status: 502 };
+      }
+      if (mb.usedMoneybird) {
+        usedMoneybird = true;
+        moneybirdMessageId = mb.salesInvoice.id;
       }
     }
-  } catch {
-    /* track optioneel */
   }
 
-  const co = companyInfo();
-  const html = factuurVerzondenEmail({
-    naam: factuur.leads?.naam || "klant",
-    factuurNummer: factuur.factuur_nummer,
-    bedrag: formatEuro(factuur.bedrag_inc_btw),
-    vervaldatum: formatDateShort(vervaldatum),
-    betaaltermijnDagen,
-    iban: isCredit ? null : ibanVoorKlantfactuur(factuur),
-    accountName: co.accountName || COMPANY_ACCOUNT_NAME,
-    betalingskenmerk: offerte?.offerte_nummer || factuur.factuur_nummer,
-    isCredit,
-    creditVanNummer,
-    trackUrl,
-  });
-
-  const sent = await sendEmail({
-    to: email,
-    subject: isCredit
-      ? `Creditfactuur ${factuur.factuur_nummer}${
-          creditVanNummer ? ` (${creditVanNummer})` : ""
-        } — Batterijconcept`
-      : `Factuur ${factuur.factuur_nummer} — Batterijconcept`,
-    html,
-    tag: isCredit ? "creditfactuur-verzonden" : "factuur-verzonden",
-    attachments: [
-      {
-        name: filename,
-        contentType: "application/pdf",
-        content: pdfBytes,
-      },
-    ],
-  });
-
-  if (!sent.ok) {
-    return {
-      ok: false,
-      error: sent.error || "Mail versturen mislukt",
-      status: 500,
+  if (!usedMoneybird) {
+    const factuurVoorPdf = {
+      ...factuur,
+      status: "verzonden" as const,
+      vervaldatum,
     };
+
+    const kortingEx = await loadOfferteKortingEx(
+      sb,
+      factuur.offerte_id as string | null
+    );
+    const blob = await buildFactuurPdf({
+      factuur: factuurVoorPdf,
+      lead: factuur.leads,
+      offerte,
+      creditVanNummer,
+      kortingEx,
+    });
+    const pdfBytes = Buffer.from(await blob.arrayBuffer());
+    const filename = `${isCredit ? "credit-" : ""}${factuur.factuur_nummer}.pdf`;
+
+    let trackUrl: string | null = null;
+    try {
+      const offerteId = factuur.offerte_id as string | null;
+      if (offerteId) {
+        const { ensureOfferteTrackToken } = await import(
+          "@/lib/ensure-track-token"
+        );
+        const { data: offTrack } = await sb
+          .from("offertes")
+          .select("id, track_token")
+          .eq("id", offerteId)
+          .maybeSingle();
+        if (offTrack?.id) {
+          const trackToken = await ensureOfferteTrackToken(
+            sb,
+            offTrack.id,
+            offTrack.track_token
+          );
+          if (trackToken) {
+            const { appBaseUrl } = await import("@/lib/email/postmark");
+            trackUrl = `${appBaseUrl()}/track/${trackToken}`;
+          }
+        }
+      }
+    } catch {
+      /* track optioneel */
+    }
+
+    const co = companyInfo();
+    const html = factuurVerzondenEmail({
+      naam: factuur.leads?.naam || "klant",
+      factuurNummer: factuur.factuur_nummer,
+      bedrag: formatEuro(factuur.bedrag_inc_btw),
+      vervaldatum: formatDateShort(vervaldatum),
+      betaaltermijnDagen,
+      iban: isCredit ? null : ibanVoorKlantfactuur(factuur),
+      accountName: co.accountName || COMPANY_ACCOUNT_NAME,
+      betalingskenmerk: offerte?.offerte_nummer || factuur.factuur_nummer,
+      isCredit,
+      creditVanNummer,
+      trackUrl,
+    });
+
+    const sent = await sendEmail({
+      to: email,
+      subject: isCredit
+        ? `Creditfactuur ${factuur.factuur_nummer}${
+            creditVanNummer ? ` (${creditVanNummer})` : ""
+          } — Batterijconcept`
+        : `Factuur ${factuur.factuur_nummer} — Batterijconcept`,
+      html,
+      tag: isCredit ? "creditfactuur-verzonden" : "factuur-verzonden",
+      attachments: [
+        {
+          name: filename,
+          contentType: "application/pdf",
+          content: pdfBytes,
+        },
+      ],
+    });
+
+    if (!sent.ok) {
+      return {
+        ok: false,
+        error: sent.error || "Mail versturen mislukt",
+        status: 500,
+      };
+    }
+    moneybirdMessageId = sent.messageId;
   }
 
-  const todayYmd = amsterdamDatePlusDays(new Date(), 0);
   const { data: updated, error: upErr } = await sb
     .from("facturen")
     .update(
@@ -311,9 +365,10 @@ export async function verstuurFactuurNaarKlant(
       meta: {
         factuur_id: factuurId,
         factuur_nummer: nr,
-        message_id: sent.messageId,
+        message_id: moneybirdMessageId,
         is_credit: isCredit,
         is_aanbetaling: isAanb,
+        via_moneybird: usedMoneybird,
       },
     });
 
@@ -331,5 +386,9 @@ export async function verstuurFactuurNaarKlant(
     }
   }
 
-  return { ok: true, factuur: updatedWithCredit, messageId: sent.messageId };
+  return {
+    ok: true,
+    factuur: updatedWithCredit,
+    messageId: moneybirdMessageId,
+  };
 }

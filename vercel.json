@@ -43,6 +43,10 @@
     {
       "path": "/api/cron/eindafrekening",
       "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/moneybird-bank",
+      "schedule": "20 7 * * *"
     }
   ]
 }

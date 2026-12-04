@@ -11,6 +11,7 @@ function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/track/")) return true;
   if (pathname.startsWith("/api/werkenbij")) return true;
   if (pathname.startsWith("/api/webhook/")) return true;
+  if (pathname.startsWith("/api/webhooks/")) return true;
   if (pathname.startsWith("/api/unite/webhook")) return true;
   if (pathname.startsWith("/api/fonio/")) return true;
   if (pathname.startsWith("/api/cron/")) return true;
