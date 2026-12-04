@@ -1,0 +1,22 @@
+# Bestanden die mee moeten naar elke nieuwe git worktree.
+#
+# Claude Code kopieert hiermee bestanden die WEL genegeerd zijn door git
+# (.gitignore) maar die een werkende omgeving nodig heeft. Zonder dit
+# start een worktree zonder sleutels en werkt er niets.
+#
+# Syntaxis is die van .gitignore: één patroon per regel.
+# Alleen gitignorede bestanden worden gekopieerd; alles wat git al volgt
+# staat er sowieso in.
+
+# Omgevingsvariabelen — in .gitignore staat `.env*`
+.env
+.env.local
+.env.development.local
+.env.production.local
+
+# TikTok Ads token (lokaal bestand; productie staat in tabel tiktok_ads_account)
+data/tiktok-ads-auth.json
+
+# node_modules bewust NIET: dat is te groot om te kopiëren.
+# Draai `npm install` in de worktree, of zet node_modules in
+# worktree.symlinkDirectories in .claude/settings.json.
