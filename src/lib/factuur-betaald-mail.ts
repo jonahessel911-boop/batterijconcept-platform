@@ -41,7 +41,127 @@ async function schouwFormulierUploadAt(
   return (hits[0]?.created_at as string | null) || null;
 }
 
+const BETAALD_MAIL_TAGS = new Set([
+  "factuur-betaald",
+  "wf-declaratie-betaald",
+]);
+
+/** Al verstuurd via lead_events (vóór betaald_mail_sent_at-kolom). */
+async function alreadySentViaLeadEvents(
+  sb: Sb,
+  factuurId: string,
+  leadId: string | null | undefined
+): Promise<boolean> {
+  if (!leadId) return false;
+  const { data, error } = await sb
+    .from("lead_events")
+    .select("id, meta")
+    .eq("lead_id", leadId)
+    .eq("soort", "email")
+    .order("created_at", { ascending: false })
+    .limit(40);
+  if (error || !data?.length) return false;
+  return data.some((row) => {
+    const meta = (row.meta || {}) as Record<string, unknown>;
+    if (String(meta.factuur_id || "") !== factuurId) return false;
+    const tag = String(meta.tag || "");
+    return BETAALD_MAIL_TAGS.has(tag);
+  });
+}
+
+/**
+ * Claim exclusief het versturen van de bedankmail.
+ * Concurrent webhook/bunq/cron: alleen de eerste claim wint.
+ */
+async function claimBetaaldMailSlot(
+  sb: Sb,
+  factuurId: string
+): Promise<"claimed" | "already" | "missing_column" | "error"> {
+  const now = new Date().toISOString();
+  const { data, error } = await sb
+    .from("facturen")
+    .update({ betaald_mail_sent_at: now })
+    .eq("id", factuurId)
+    .is("betaald_mail_sent_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    if (
+      error.code === "42703" ||
+      error.message?.includes("betaald_mail_sent_at")
+    ) {
+      return "missing_column";
+    }
+    console.error("betaald_mail claim:", error.message);
+    return "error";
+  }
+  return data?.id ? "claimed" : "already";
+}
+
 export async function notifyKlantFactuurBetaald(
+  sb: Sb,
+  factuurId: string
+): Promise<{ ok: boolean; skipped?: string; error?: string }> {
+  const { data: fac, error } = await sb
+    .from("facturen")
+    .select(
+      "id, factuur_nummer, bedrag_inc_btw, lead_id, project_id, offerte_id, credit_van_factuur_id, omschrijving, betaald_mail_sent_at, leads(naam, email, status)"
+    )
+    .eq("id", factuurId)
+    .maybeSingle();
+
+  if (error) {
+    // Kolom nog niet gemigreerd → opnieuw zonder die select.
+    if (
+      error.code === "42703" ||
+      error.message?.includes("betaald_mail_sent_at")
+    ) {
+      return notifyKlantFactuurBetaaldLegacy(sb, factuurId);
+    }
+    return { ok: false, error: error.message };
+  }
+  if (!fac) return { ok: false, skipped: "factuur niet gevonden" };
+
+  if (fac.credit_van_factuur_id) {
+    return { ok: false, skipped: "creditfactuur" };
+  }
+
+  if (fac.betaald_mail_sent_at) {
+    return { ok: true, skipped: "al_verstuurd" };
+  }
+
+  if (
+    await alreadySentViaLeadEvents(
+      sb,
+      factuurId,
+      fac.lead_id as string | null
+    )
+  ) {
+    await sb
+      .from("facturen")
+      .update({ betaald_mail_sent_at: new Date().toISOString() })
+      .eq("id", factuurId)
+      .is("betaald_mail_sent_at", null);
+    return { ok: true, skipped: "al_verstuurd" };
+  }
+
+  const claim = await claimBetaaldMailSlot(sb, factuurId);
+  if (claim === "already") {
+    return { ok: true, skipped: "al_verstuurd" };
+  }
+  if (claim === "error") {
+    return { ok: false, error: "claim mislukt" };
+  }
+  if (claim === "missing_column") {
+    return notifyKlantFactuurBetaaldLegacy(sb, factuurId);
+  }
+
+  return sendBetaaldMail(sb, fac);
+}
+
+/** Fallback zonder betaald_mail_sent_at-kolom (alleen lead_events-guard). */
+async function notifyKlantFactuurBetaaldLegacy(
   sb: Sb,
   factuurId: string
 ): Promise<{ ok: boolean; skipped?: string; error?: string }> {
@@ -55,11 +175,35 @@ export async function notifyKlantFactuurBetaald(
 
   if (error) return { ok: false, error: error.message };
   if (!fac) return { ok: false, skipped: "factuur niet gevonden" };
-
   if (fac.credit_van_factuur_id) {
     return { ok: false, skipped: "creditfactuur" };
   }
+  if (
+    await alreadySentViaLeadEvents(
+      sb,
+      factuurId,
+      fac.lead_id as string | null
+    )
+  ) {
+    return { ok: true, skipped: "al_verstuurd" };
+  }
+  return sendBetaaldMail(sb, fac);
+}
 
+async function sendBetaaldMail(
+  sb: Sb,
+  fac: {
+    id: string;
+    factuur_nummer: string | null;
+    bedrag_inc_btw: number | null;
+    lead_id: string | null;
+    project_id: string | null;
+    offerte_id: string | null;
+    omschrijving: string | null;
+    leads: unknown;
+  }
+): Promise<{ ok: boolean; skipped?: string; error?: string }> {
+  const factuurId = fac.id;
   const lead = fac.leads as
     | { naam?: string | null; email?: string | null; status?: string | null }
     | { naam?: string | null; email?: string | null; status?: string | null }[]

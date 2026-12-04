@@ -1328,6 +1328,8 @@ export interface Factuur {
    * Tot die dag telt de factuur niet als verlopen / geen nabellen-actie.
    */
   afgesproken_betaaldatum?: string | null;
+  /** Bedankmail betaling verstuurd (max 1× per factuur). */
+  betaald_mail_sent_at?: string | null;
   /** bunq Payment id bij auto-match */
   bunq_payment_id?: number | null;
   /** Moneybird sales_invoice.id */
