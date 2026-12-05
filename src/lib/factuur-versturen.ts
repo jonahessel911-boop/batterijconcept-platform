@@ -115,7 +115,7 @@ export async function verstuurFactuurNaarKlant(
   const vervaldatum = amsterdamDatePlusDays(new Date(), betaaltermijnDagen);
   const todayYmd = amsterdamDatePlusDays(new Date(), 0);
 
-  // Pilot: aanbetalingsfacturen via Moneybird (als geconfigureerd).
+  // Klant-verkoopfacturen via Moneybird (credits blijven Postmark).
   let usedMoneybird = false;
   let moneybirdMessageId: string | undefined;
   {
@@ -139,6 +139,7 @@ export async function verstuurFactuurNaarKlant(
           moneybird_sales_invoice_id:
             (factuur as { moneybird_sales_invoice_id?: string | null })
               .moneybird_sales_invoice_id || null,
+          offerte_nummer: offerte?.offerte_nummer || null,
         },
         factuur.leads as {
           naam?: string | null;

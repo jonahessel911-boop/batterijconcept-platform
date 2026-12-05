@@ -34,6 +34,8 @@ type FactuurRow = {
   vervaldatum: string | null;
   credit_van_factuur_id?: string | null;
   moneybird_sales_invoice_id?: string | null;
+  /** Voor Moneybird-referentie / bankmatch (OFF-…). */
+  offerte_nummer?: string | null;
 };
 
 type LeadRow = {
@@ -49,8 +51,9 @@ type LeadRow = {
 };
 
 /**
- * Pilot: aanbetalingsfacturen via Moneybird versturen (als geconfigureerd).
- * Overige soorten / credits → usedMoneybird:false (bestaande Postmark-flow).
+ * Klant-verkoopfacturen via Moneybird (als geconfigureerd).
+ * Credits / selfbilling blijven Postmark. Env MONEYBIRD_PILOT_SOORT=aanbetaling
+ * beperkt tot alleen aanbetalingen.
  */
 export function shouldSendViaMoneybird(factuur: {
   omschrijving?: string | null;
@@ -115,9 +118,14 @@ export async function sendFactuurViaMoneybird(
         };
       }
 
+      const off = (factuur.offerte_nummer || "").trim();
+      const reference = off
+        ? `${factuur.factuur_nummer} · ${off}`
+        : factuur.factuur_nummer;
+
       salesInvoice = await createSalesInvoice({
         contactId: contact.id,
-        reference: factuur.factuur_nummer,
+        reference,
         invoiceDate: factuur.factuurdatum || undefined,
         dueDate: opts?.dueDate || factuur.vervaldatum || undefined,
         lines: [

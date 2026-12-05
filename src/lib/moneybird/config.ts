@@ -7,7 +7,8 @@
  *   MONEYBIRD_TAX_RATE_ID          — BTW 21% (of passend tarief)
  *   MONEYBIRD_LEDGER_ACCOUNT_ID    — omzet-grootboek
  *   MONEYBIRD_WEBHOOK_SECRET       — signing secret van webhook-registratie
- *   MONEYBIRD_PILOT_SOORT          — default "aanbetaling" (alleen die soort via MB)
+ *   MONEYBIRD_PILOT_SOORT          — default "all" (klant-verkoopfacturen; credits nooit)
+ *                                    "aanbetaling" = alleen aanbetalingsfacturen
  */
 
 export type MoneybirdPilotSoort = "aanbetaling" | "all";
@@ -32,10 +33,10 @@ export function moneybirdWebhookSecret(): string | null {
 }
 
 export function moneybirdPilotSoort(): MoneybirdPilotSoort {
-  const raw = (process.env.MONEYBIRD_PILOT_SOORT || "aanbetaling")
+  const raw = (process.env.MONEYBIRD_PILOT_SOORT || "all")
     .trim()
     .toLowerCase();
-  return raw === "all" ? "all" : "aanbetaling";
+  return raw === "aanbetaling" ? "aanbetaling" : "all";
 }
 
 export function moneybirdEnv() {
